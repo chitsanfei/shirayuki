@@ -3,6 +3,8 @@ import CoreGraphics
 import ImageIO
 #if canImport(UIKit)
 import UIKit
+#elseif canImport(AppKit)
+import AppKit
 #endif
 @testable import Shirayuki
 
@@ -247,16 +249,23 @@ final class MemoryAndFeedTests: XCTestCase {
             let pngURL = repoRoot
                 .appendingPathComponent("Shirayuki/Assets.xcassets/\(setName).imageset/\(base).png")
 
+            let bundledCGImage: CGImage?
+            #if canImport(UIKit)
+            bundledCGImage = UIImage(named: setName)?.cgImage
+            #elseif canImport(AppKit)
+            bundledCGImage = NSImage(named: setName)?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+            #else
+            bundledCGImage = nil
+            #endif
+
             let cgImage: CGImage?
-            if FileManager.default.fileExists(atPath: pngURL.path),
-               let src = CGImageSourceCreateWithURL(pngURL as CFURL, nil) {
+            if let bundledCGImage {
+                cgImage = bundledCGImage
+            } else if FileManager.default.fileExists(atPath: pngURL.path),
+                      let src = CGImageSourceCreateWithURL(pngURL as CFURL, nil) {
                 cgImage = CGImageSourceCreateImageAtIndex(src, 0, nil)
             } else {
-                #if canImport(UIKit)
-                cgImage = UIImage(named: setName)?.cgImage
-                #else
                 cgImage = nil
-                #endif
             }
 
             let image = try XCTUnwrap(cgImage, "Missing image asset \(setName)")

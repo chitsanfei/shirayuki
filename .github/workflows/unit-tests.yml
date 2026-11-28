@@ -29,19 +29,17 @@ jobs:
         id: xcode
         run: |
           set -euo pipefail
-          if ! xcodebuild -version 2>/dev/null | head -n 1 | grep -Eq '^Xcode 26\.'; then
-            for xcode_path in \
-              "/Applications/Xcode.app/Contents/Developer" \
-              "/Applications/Xcode_26.4.1.app/Contents/Developer" \
-              "/Applications/Xcode_26.4.app/Contents/Developer" \
-              "/Applications/Xcode_26.5.app/Contents/Developer" \
-              "/Applications/Xcode_26.2.app/Contents/Developer"; do
-              if [[ -d "$xcode_path" ]]; then
-                sudo xcode-select -s "$xcode_path"
-                break
-              fi
-            done
-          fi
+          for xcode_path in \
+            "/Applications/Xcode_26.5.app/Contents/Developer" \
+            "/Applications/Xcode_26.4.1.app/Contents/Developer" \
+            "/Applications/Xcode_26.4.app/Contents/Developer" \
+            "/Applications/Xcode_26.2.app/Contents/Developer" \
+            "/Applications/Xcode.app/Contents/Developer"; do
+            if [[ -d "$xcode_path" ]]; then
+              sudo xcode-select -s "$xcode_path"
+              break
+            fi
+          done
           xcodebuild -version
           version="$(xcodebuild -version | tr '\n' ' ' | sed -E 's/[^A-Za-z0-9._-]+/-/g')"
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -72,79 +70,20 @@ jobs:
         id: xcode
         run: |
           set -euo pipefail
-          if ! xcodebuild -version 2>/dev/null | head -n 1 | grep -Eq '^Xcode 26\.'; then
-            for xcode_path in \
-              "/Applications/Xcode.app/Contents/Developer" \
-              "/Applications/Xcode_26.4.1.app/Contents/Developer" \
-              "/Applications/Xcode_26.4.app/Contents/Developer" \
-              "/Applications/Xcode_26.5.app/Contents/Developer" \
-              "/Applications/Xcode_26.2.app/Contents/Developer"; do
-              if [[ -d "$xcode_path" ]]; then
-                sudo xcode-select -s "$xcode_path"
-                break
-              fi
-            done
-          fi
+          for xcode_path in \
+            "/Applications/Xcode_26.5.app/Contents/Developer" \
+            "/Applications/Xcode_26.4.1.app/Contents/Developer" \
+            "/Applications/Xcode_26.4.app/Contents/Developer" \
+            "/Applications/Xcode_26.2.app/Contents/Developer" \
+            "/Applications/Xcode.app/Contents/Developer"; do
+            if [[ -d "$xcode_path" ]]; then
+              sudo xcode-select -s "$xcode_path"
+              break
+            fi
+          done
           xcodebuild -version
           version="$(xcodebuild -version | tr '\n' ' ' | sed -E 's/[^A-Za-z0-9._-]+/-/g')"
           echo "version=$version" >> "$GITHUB_OUTPUT"
-
-      - name: Resolve iOS Simulator destination
-        id: simulator
-        run: |
-          set -euo pipefail
-          SDK_VER="$(xcrun --sdk iphonesimulator --show-sdk-version)"
-          device_id="$(
-            xcrun simctl list -j devices available devicetypes runtimes | SDK_VER="$SDK_VER" /usr/bin/ruby -rjson -e '
-              payload = JSON.parse(STDIN.read)
-              preferred = ["iPhone 17", "iPhone 16", "iPhone 15"]
-              sdk_major_minor = ENV["SDK_VER"].to_s.split(".").first(2).map(&:to_i)
-              runtimes = payload.fetch("runtimes", [])
-                .select { |r| r["isAvailable"] == true && r["name"].to_s.start_with?("iOS") }
-              ver_key = ->(r) { r["version"].to_s.split(".").map(&:to_i) }
-              rt_by_id = runtimes.each_with_object({}) { |r, h| h[r["identifier"]] = r }
-
-              candidates = []
-              payload.fetch("devices", {}).each do |rt_id, devs|
-                rt = rt_by_id[rt_id]
-                next unless rt
-                rt_ver = ver_key.call(rt)
-                sdk_match = rt_ver.first(2) == sdk_major_minor ? 0 : 1
-                devs.each do |d|
-                  next unless d["isAvailable"] == true
-                  prio = preferred.index(d["name"].to_s)
-                  next unless prio
-                  candidates << {
-                    udid: d["udid"],
-                    booted: d["state"] == "Booted" ? 0 : 1,
-                    sdk_match: sdk_match,
-                    prio: prio,
-                    ver: rt_ver
-                  }
-                end
-              end
-
-              best = candidates.min_by { |c| [c[:booted], c[:sdk_match], c[:prio], c[:ver].map(&:-@)] }
-              if best
-                puts best[:udid]
-                exit 0
-              end
-
-              dt = preferred.lazy.filter_map { |m| payload.fetch("devicetypes", []).find { |d| d["name"] == m } }.first
-              rt = runtimes.max_by { |r| [ver_key.call(r).first(2) == sdk_major_minor ? 1 : 0, ver_key.call(r)] }
-              abort("No compatible iPhone 15/16/17 simulator available") unless dt && rt
-              puts "CREATE\tShirayuki CI #{dt["name"]}\t#{dt["identifier"]}\t#{rt["identifier"]}"
-            '
-          )"
-
-          if [[ "$device_id" == CREATE$'\t'* ]]; then
-            IFS=$'\t' read -r _ sim_name dt_id rt_id <<< "$device_id"
-            device_id="$(xcrun simctl create "$sim_name" "$dt_id" "$rt_id")"
-          fi
-
-          echo "Selected simulator: $device_id (SDK $SDK_VER)"
-          echo "device_id=$device_id" >> "$GITHUB_OUTPUT"
-          echo "destination=platform=iOS Simulator,arch=arm64,id=$device_id" >> "$GITHUB_OUTPUT"
 
       - name: Cache Xcode DerivedData intermediates
         uses: actions/cache@v4
@@ -153,23 +92,28 @@ jobs:
             /tmp/shirayuki-dd/ModuleCache.noindex
             /tmp/shirayuki-dd/SourcePackages
             /tmp/shirayuki-dd/Build/Intermediates.noindex
-          key: xcode-dd-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('Shirayuki.xcodeproj/**', 'Package.swift') }}-${{ github.sha }}
+          key: xcode-dd-mac-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('Shirayuki.xcodeproj/**', 'Package.swift') }}-${{ github.sha }}
           restore-keys: |
-            xcode-dd-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('Shirayuki.xcodeproj/**', 'Package.swift') }}-
-            xcode-dd-${{ runner.os }}-${{ steps.xcode.outputs.version }}-
+            xcode-dd-mac-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('Shirayuki.xcodeproj/**', 'Package.swift') }}-
+            xcode-dd-mac-${{ runner.os }}-${{ steps.xcode.outputs.version }}-
 
-      - name: Build unit tests
+      - name: Run unit tests
         run: |
           set -euo pipefail
           rm -rf /tmp/shirayuki-dd/Build/Products
+          result_bundle_path="$GITHUB_WORKSPACE/ShirayukiUnitTests.xcresult"
+          rm -rf "$result_bundle_path"
           xcodebuild \
             -project Shirayuki.xcodeproj \
             -scheme Shirayuki \
             -configuration Debug \
-            -destination "${{ steps.simulator.outputs.destination }}" \
+            -destination "platform=macOS,arch=arm64" \
             -derivedDataPath /tmp/shirayuki-dd \
+            -resultBundlePath "$result_bundle_path" \
             -only-testing:ShirayukiTests \
             -skip-testing:ShirayukiUITests \
+            -parallel-testing-enabled NO \
+            -disable-concurrent-destination-testing \
             -quiet \
             ARCHS=arm64 \
             ONLY_ACTIVE_ARCH=YES \
@@ -180,37 +124,7 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             DEVELOPMENT_TEAM="" \
-            build-for-testing
-
-      - name: Boot iPhone simulator
-        run: |
-          set -euo pipefail
-          xcrun simctl boot "${{ steps.simulator.outputs.device_id }}" >/dev/null 2>&1 || true
-          xcrun simctl bootstatus "${{ steps.simulator.outputs.device_id }}" -b
-
-      - name: Run unit tests
-        run: |
-          set -euo pipefail
-          trap 'killall -9 Simulator DTServiceHub com.apple.CoreSimulator.CoreSimulatorService >/dev/null 2>&1 || true' EXIT
-          result_bundle_path="$GITHUB_WORKSPACE/ShirayukiUnitTests.xcresult"
-          rm -rf "$result_bundle_path"
-          xcodebuild \
-            -project Shirayuki.xcodeproj \
-            -scheme Shirayuki \
-            -configuration Debug \
-            -destination "${{ steps.simulator.outputs.destination }}" \
-            -derivedDataPath /tmp/shirayuki-dd \
-            -resultBundlePath "$result_bundle_path" \
-            -only-testing:ShirayukiTests \
-            -skip-testing:ShirayukiUITests \
-            -parallel-testing-enabled NO \
-            -disable-concurrent-destination-testing \
-            -quiet \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" \
-            DEVELOPMENT_TEAM="" \
-            test-without-building
+            test
 
       - name: Upload unit test results
         if: failure()

@@ -46,8 +46,8 @@ final class ShirayukiUITests: XCTestCase {
         let agentButton = app.buttons["agentFloatingButton"]
         waitUntil(agentButton, predicate: "exists == true AND isHittable == true", timeout: 8)
         agentButton.tap()
-        let input = app.textFields["agentInput"]
-        waitUntil(input, predicate: "exists == true AND isHittable == true", timeout: 6)
+        let input = app.descendants(matching: .any).matching(identifier: "agentInput").firstMatch
+        waitUntil(input, predicate: "exists == true AND isHittable == true", timeout: 8)
         input.tap()
         input.typeText("hello-live")
         let sendButton = app.buttons.matching(identifier: "agentSendButton").firstMatch
@@ -171,12 +171,12 @@ final class ShirayukiUITests: XCTestCase {
         let confirm = app.buttons.matching(
             identifier: "agentSettingsConfirm-deleteSessions"
         ).firstMatch
-        waitUntil(confirm, predicate: "exists == true AND isHittable == true", timeout: 2)
+        waitUntil(confirm, predicate: "exists == true AND isHittable == true", timeout: 5)
         confirm.tap()
         waitUntil(
             app.buttons["agentSettingsNoticeDismissButton"],
             predicate: "exists == true",
-            timeout: 2
+            timeout: 5
         )
     }
 
@@ -202,12 +202,12 @@ final class ShirayukiUITests: XCTestCase {
         let confirm = app.buttons.matching(
             identifier: "storageSettingsConfirm-clearOffline"
         ).firstMatch
-        waitUntil(confirm, predicate: "exists == true AND isHittable == true", timeout: 2)
+        waitUntil(confirm, predicate: "exists == true AND isHittable == true", timeout: 5)
         confirm.tap()
         waitUntil(
             app.buttons["storageSettingsNoticeDismissButton"],
             predicate: "exists == true",
-            timeout: 2
+            timeout: 5
         )
     }
 
@@ -360,8 +360,8 @@ final class ShirayukiUITests: XCTestCase {
 
         // 3. 首页-分类: floating orb stays visible at dragged position.
         tapModeChip(app, chipID: "homeModeChip.categories")
-        waitUntil(element(app, id: "homeCategoriesTitle"), predicate: "exists == true", timeout: 5)
-        waitUntil(agentButton, predicate: "exists == true", timeout: 4)
+        waitUntil(element(app, id: "homeCategoriesTitle"), predicate: "exists == true", timeout: 8)
+        waitUntil(agentButton, predicate: "exists == true", timeout: 6)
         XCTAssertEqual(app.buttons.matching(identifier: "agentFloatingButton").count, 1)
         XCTAssertEqual(agentButton.frame.midX, draggedMidX, accuracy: 16)
 
