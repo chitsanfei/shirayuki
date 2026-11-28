@@ -77,6 +77,40 @@ final class ScreenshotCaptureUITests: XCTestCase {
         capture(name: "iphone-reader.png", settleSeconds: 0.9)
     }
 
+    private nonisolated static func hasValidFrame(_ element: XCUIElement) -> Bool {
+        MainActor.assumeIsolated {
+            guard element.exists else { return false }
+            let frame = element.frame
+            return !frame.isNull
+                && !frame.isEmpty
+                && frame.origin.x.isFinite
+                && frame.origin.y.isFinite
+                && frame.width > 1
+                && frame.height > 1
+        }
+    }
+
+    @MainActor
+    private func waitForValidFrame(
+        _ element: XCUIElement,
+        timeout: TimeInterval = 5,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let predicate = NSPredicate { evaluatedObject, _ in
+            guard let candidate = evaluatedObject as? XCUIElement else { return false }
+            return Self.hasValidFrame(candidate)
+        }
+        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: element)
+        XCTAssertEqual(
+            XCTWaiter().wait(for: [expectation], timeout: timeout),
+            .completed,
+            "Element frame remained invalid",
+            file: file,
+            line: line
+        )
+    }
+
     @MainActor
     private func waitUntil(
         _ object: Any,
@@ -85,8 +119,21 @@ final class ScreenshotCaptureUITests: XCTestCase {
         file: StaticString = #filePath,
         line: UInt = #line
     ) {
+        let basePredicate = NSPredicate(format: format)
+        let predicate: NSPredicate
+        if format.contains("isHittable") {
+            predicate = NSPredicate { evaluatedObject, bindings in
+                if let element = evaluatedObject as? XCUIElement,
+                   !Self.hasValidFrame(element) {
+                    return false
+                }
+                return basePredicate.evaluate(with: evaluatedObject, substitutionVariables: bindings)
+            }
+        } else {
+            predicate = basePredicate
+        }
         let expectation = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: format),
+            predicate: predicate,
             object: object
         )
         XCTAssertEqual(
@@ -119,10 +166,13 @@ final class ScreenshotCaptureUITests: XCTestCase {
     @MainActor
     private func tapModeChip(_ app: XCUIApplication, chipID: String) {
         let chip = app.buttons.matching(identifier: chipID).firstMatch
-        waitUntil(chip, predicate: "exists == true", timeout: 5)
+        waitForValidFrame(chip, timeout: 6)
+        waitForValidFrame(app, timeout: 5)
         let modeSelector = element(app, id: "homeModeSelector")
         if modeSelector.waitForExistence(timeout: 2) {
-            for _ in 0..<4 {
+            for _ in 0..<5 {
+                waitForValidFrame(chip, timeout: 3)
+                waitForValidFrame(app, timeout: 3)
                 if chip.frame.maxX > app.frame.maxX - 16 {
                     let start = modeSelector.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5))
                     let end = modeSelector.coordinate(withNormalizedOffset: CGVector(dx: 0.20, dy: 0.5))
@@ -137,7 +187,7 @@ final class ScreenshotCaptureUITests: XCTestCase {
                 settle(0.4)
             }
         }
-        waitUntil(chip, predicate: "isHittable == true", timeout: 3)
+        waitUntil(chip, predicate: "exists == true AND isHittable == true", timeout: 5)
         chip.tap()
     }
 

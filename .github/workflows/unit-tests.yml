@@ -24,8 +24,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
       - name: Select Xcode
         id: xcode
@@ -46,7 +44,7 @@ jobs:
           version="$(xcodebuild -version | tr '\n' ' ' | sed -E 's/[^A-Za-z0-9._-]+/-/g')"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      - name: Start simulator boot
+      - name: Resolve iOS Simulator destination
         id: simulator
         run: |
           set -euo pipefail
@@ -89,7 +87,6 @@ jobs:
             device_id="$(xcrun simctl create "$sim_name" "$dt_id" "$rt_id")"
           fi
 
-          xcrun simctl boot "$device_id" >/dev/null 2>&1 || true
           echo "Selected simulator: $device_id"
           echo "device_id=$device_id" >> "$GITHUB_OUTPUT"
           echo "destination=platform=iOS Simulator,arch=arm64,id=$device_id" >> "$GITHUB_OUTPUT"
@@ -120,9 +117,34 @@ jobs:
       - name: SwiftPM compile guard
         run: swift build -Xswiftc -default-isolation -Xswiftc MainActor
 
-      - name: Wait for simulator ready
+      - name: Build unit tests
         run: |
           set -euo pipefail
+          rm -rf /tmp/shirayuki-dd/Build/Products
+          xcodebuild \
+            -project Shirayuki.xcodeproj \
+            -scheme Shirayuki \
+            -configuration Debug \
+            -destination "${{ steps.simulator.outputs.destination }}" \
+            -derivedDataPath /tmp/shirayuki-dd \
+            -only-testing:ShirayukiTests \
+            -skip-testing:ShirayukiUITests \
+            -quiet \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=YES \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            ENABLE_PREVIEWS=NO \
+            DEBUG_INFORMATION_FORMAT=dwarf \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            build-for-testing
+
+      - name: Boot and warm simulator
+        run: |
+          set -euo pipefail
+          xcrun simctl boot "${{ steps.simulator.outputs.device_id }}" >/dev/null 2>&1 || true
           xcrun simctl bootstatus "${{ steps.simulator.outputs.device_id }}" -b
           for attempt in 1 2; do
             if xcrun simctl launch "${{ steps.simulator.outputs.device_id }}" com.apple.Preferences >/dev/null 2>&1; then
@@ -148,16 +170,11 @@ jobs:
             -skip-testing:ShirayukiUITests \
             -parallel-testing-enabled NO \
             -quiet \
-            ARCHS=arm64 \
-            ONLY_ACTIVE_ARCH=YES \
-            COMPILER_INDEX_STORE_ENABLE=NO \
-            ENABLE_PREVIEWS=NO \
-            DEBUG_INFORMATION_FORMAT=dwarf \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             DEVELOPMENT_TEAM="" \
-            test
+            test-without-building
 
       - name: Upload unit test results
         if: failure()

@@ -195,6 +195,25 @@ cleanup() {
 }
 trap cleanup EXIT
 
+xcodebuild \
+  -project "$REPO_ROOT/Shirayuki.xcodeproj" \
+  -scheme Shirayuki \
+  -configuration Debug \
+  -destination "platform=iOS Simulator,arch=arm64,id=$SIMULATOR_ID" \
+  -derivedDataPath "$DERIVED_DATA" \
+  -only-testing:ShirayukiUITests/ScreenshotCaptureUITests/testCaptureShowcaseScreenshots \
+  -quiet \
+  ARCHS=arm64 \
+  ONLY_ACTIVE_ARCH=YES \
+  COMPILER_INDEX_STORE_ENABLE=NO \
+  ENABLE_PREVIEWS=NO \
+  DEBUG_INFORMATION_FORMAT=dwarf \
+  CODE_SIGNING_ALLOWED=NO \
+  CODE_SIGNING_REQUIRED=NO \
+  CODE_SIGN_IDENTITY="" \
+  DEVELOPMENT_TEAM="" \
+  build-for-testing
+
 xcrun simctl boot "$SIMULATOR_ID" >/dev/null 2>&1 || true
 xcrun simctl bootstatus "$SIMULATOR_ID" -b
 
@@ -220,20 +239,17 @@ xcodebuild \
   -project "$REPO_ROOT/Shirayuki.xcodeproj" \
   -scheme Shirayuki \
   -configuration Debug \
-  -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
+  -destination "platform=iOS Simulator,arch=arm64,id=$SIMULATOR_ID" \
   -derivedDataPath "$DERIVED_DATA" \
   -resultBundlePath "$RESULT_BUNDLE" \
   -only-testing:ShirayukiUITests/ScreenshotCaptureUITests/testCaptureShowcaseScreenshots \
   -parallel-testing-enabled NO \
   -quiet \
-  COMPILER_INDEX_STORE_ENABLE=NO \
-  ENABLE_PREVIEWS=NO \
-  DEBUG_INFORMATION_FORMAT=dwarf \
   CODE_SIGNING_ALLOWED=NO \
   CODE_SIGNING_REQUIRED=NO \
   CODE_SIGN_IDENTITY="" \
   DEVELOPMENT_TEAM="" \
-  test
+  test-without-building
 
 xcrun xcresulttool export attachments \
   --path "$RESULT_BUNDLE" \
