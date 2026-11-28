@@ -226,17 +226,11 @@ jobs:
           mkdir -p /tmp/shirayuki-dd
           tar -xf /tmp/shirayuki-products-download/shirayuki-test-products.tar -C /tmp/shirayuki-dd
           xcrun simctl bootstatus "${{ steps.simulator.outputs.device_id }}" -b
-          for attempt in 1 2; do
-            if xcrun simctl launch "${{ steps.simulator.outputs.device_id }}" com.apple.Preferences >/dev/null 2>&1; then
-              xcrun simctl terminate "${{ steps.simulator.outputs.device_id }}" com.apple.Preferences >/dev/null 2>&1 || true
-              break
-            fi
-            sleep 2
-          done
 
       - name: Run UI tests (${{ matrix.shard }})
         run: |
           set -euo pipefail
+          trap 'xcrun simctl shutdown "${{ steps.simulator.outputs.device_id }}" >/dev/null 2>&1 || true; killall -9 Simulator DTServiceHub >/dev/null 2>&1 || true' EXIT
           result_bundle_path="$GITHUB_WORKSPACE/ShirayukiUITests-${{ matrix.shard }}.xcresult"
           rm -rf "$result_bundle_path"
 

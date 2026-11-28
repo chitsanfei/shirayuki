@@ -114,7 +114,9 @@ struct ShirayukiApp: App {
     @ViewBuilder
     private var rootView: some View {
         #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--ui-test-agent-surfaces") {
+        if NSClassFromString("XCTestCase") != nil {
+            Color.clear
+        } else if ProcessInfo.processInfo.arguments.contains("--ui-test-agent-surfaces") {
             AgentUITestSurfaceHost()
         } else {
             MainTabView()

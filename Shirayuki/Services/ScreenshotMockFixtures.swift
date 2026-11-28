@@ -2,6 +2,7 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+import os
 import UniformTypeIdentifiers
 #if canImport(UIKit)
 import UIKit
@@ -300,14 +301,20 @@ nonisolated enum ScreenshotMockFixtures {
         return PicaCommentsPage(docs: items, page: 1, pages: 1, total: items.count)
     }
 
+    private static let imageDataCache = OSAllocatedUnfairLock(initialState: [String: Data]())
+
     static func imageData(for urlString: String) -> Data? {
         guard let assetName = assetName(for: urlString) else {
             return nil
         }
-        if let data = loadBundledAssetPNGData(named: assetName) {
-            return data
+        if let cached = imageDataCache.withLock({ $0[assetName] }) {
+            return cached
         }
-        return makeFallbackPNGData(for: assetName)
+        let generated = loadBundledAssetPNGData(named: assetName) ?? makeFallbackPNGData(for: assetName)
+        if let generated {
+            imageDataCache.withLock { $0[assetName] = generated }
+        }
+        return generated
     }
 
     private static func assetName(for urlString: String) -> String? {

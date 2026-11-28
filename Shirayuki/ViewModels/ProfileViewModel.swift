@@ -11,6 +11,18 @@ final class ProfileViewModel: ObservableViewModel {
     @Published var currentPage = 1
     @Published var totalPages = 1
     @Published var userProfile: UserProfileResponse?
+
+    init() {
+        #if DEBUG
+        if ScreenshotMockMode.isEnabled {
+            self.userProfile = ScreenshotMockFixtures.userProfile
+            self.favorites = ScreenshotMockFixtures.recommendedComics
+            self.favoriteTotalCount = ScreenshotMockFixtures.recommendedComics.count
+        }
+        #endif
+    }
+
+    nonisolated deinit {}
     
     func loadProfile() async {
         isLoading = true
@@ -23,6 +35,14 @@ final class ProfileViewModel: ObservableViewModel {
             userProfile = HomeUITestFixtures.userProfile
             favorites = HomeUITestFixtures.comics
             favoriteTotalCount = HomeUITestFixtures.comics.count
+            currentPage = 1
+            totalPages = 1
+            return
+        }
+        if ScreenshotMockMode.isEnabled {
+            userProfile = ScreenshotMockFixtures.userProfile
+            favorites = ScreenshotMockFixtures.recommendedComics
+            favoriteTotalCount = ScreenshotMockFixtures.recommendedComics.count
             currentPage = 1
             totalPages = 1
             return

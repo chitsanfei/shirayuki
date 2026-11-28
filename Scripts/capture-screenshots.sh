@@ -190,7 +190,9 @@ fi
 cleanup() {
   if [[ -n "${SIMULATOR_ID:-}" ]]; then
     xcrun simctl status_bar "$SIMULATOR_ID" clear >/dev/null 2>&1 || true
+    xcrun simctl shutdown "$SIMULATOR_ID" >/dev/null 2>&1 || true
   fi
+  killall -9 Simulator DTServiceHub >/dev/null 2>&1 || true
   rm -rf "$WORK_TMP"
 }
 trap cleanup EXIT

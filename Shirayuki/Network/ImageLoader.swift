@@ -44,7 +44,11 @@ actor ImageLoader {
     func loadImage(from urlString: String, quality: AppImageQuality) async throws -> Data? {
         #if DEBUG
         if ScreenshotMockMode.isEnabled {
+            if let cached = memoryCache[urlString] {
+                return cached
+            }
             if let data = ScreenshotMockFixtures.imageData(for: urlString) {
+                setCache(key: urlString, data: data)
                 return data
             }
             throw URLError(.cannotLoadFromNetwork)
