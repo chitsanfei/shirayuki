@@ -2,7 +2,7 @@
 
 <div align="center">
     <hr>
-    <img src="./.assets/icon.png" height="200" alt="Shirayuki">
+    <img src="./.assets/icon-circle.png" height="200" alt="Shirayuki">
     <h1>Shirayuki</h1>
     <b>一个为 PicACG（哔咔漫画）打造的第三方 iOS / macOS 客户端</b>
 </div>
@@ -23,7 +23,7 @@
 
 Shirayuki 是用 SwiftUI 编写的 PicACG（哔咔漫画）第三方客户端，支持 iOS 和 macOS。
 
-## 界面（v0.1.0）
+## 界面
 
 | 首页 · 推荐 | 首页 · 最新 | 首页 · 分类 |
 | :---: | :---: | :---: |
@@ -32,22 +32,6 @@ Shirayuki 是用 SwiftUI 编写的 PicACG（哔咔漫画）第三方客户端，
 | 我的 | 设置 | 漫画阅读器 |
 | :---: | :---: | :---: |
 | ![我的](./docs/screenshots/iphone-profile.png) | ![设置](./docs/screenshots/iphone-settings.png) | ![漫画阅读器](./docs/screenshots/iphone-reader.png) |
-
-- **首页 · 推荐**：全屏竖向瀑布流，上下滑动逐部浏览。候选池来自你喜欢的 tag（LLM 画像 + 本机收藏/阅读权重），每批随机抽取 tag 并打乱结果，没有上传时间顺序；还没有偏好时回退到随机榜单。点按漫画或「立即阅读」直接进入阅读页，并带一个推近式入场动画；「详情」按钮仍会打开详情。
-- **首页 · 最新 / 日榜 / 周榜 / 月榜**：使用统一的自适应栅格（`ComicGridLayout`）与等比例 `3:4` 封面卡片；iPhone 竖屏固定两列等宽等高、横屏与 iPad/Mac/visionOS 自动扩展列数，标题、作者、标签槽与底部统计基线严格对齐。模式栏依次是 推荐、最新、日榜、周榜、月榜、分类、记忆，并在切换时自动居中滚动到当前胶囊。
-- **首页 · 分类**：分类不再弹窗，直接在首页内嵌展示；顶部栏、左右边距与滚动边沿模糊效果与榜单、对话、我的保持一致，选择分类后进入一致的自适应漫画栅格。
-- 推荐页使用 OS 26 原生全屏分页流水线：`ScrollView` 配合 `.ignoresSafeArea()`、`.contentMargins(.all, 0, ...)`、`.scrollTargetBehavior(.paging)` 与 `.containerRelativeFrame([.horizontal, .vertical])`，使每本漫画在竖屏与横屏下都正好铺满整个屏幕/窗口且上下不露出相邻漫画；标题区、预览提示胶囊与底部操作区处于系统安全区内自适应排布（横屏自动切换紧凑单行布局），原生 `TabView` 保持 `.tabBarMinimizeBehavior(.never)` 避免折叠遮挡。
-- 推荐封面与自动预览浏览图共用按原始像素宽高比锁定的 `aspectRatio(..., contentMode: .fill)` 裁切管道与自适应渐隐遮罩，在任意屏幕比例下均满屏铺满且无拉伸畸变、无黑边；「正在加载预览…」与「预览 X / Y」状态胶囊置于顶部模式栏正下方自然流式排布，不与模式胶囊重叠。
-- 首页（非沉浸页）、对话、我的统一通过 OS 26 官方 `.safeAreaBar(edge: .top)` 与 `.scrollEdgeEffectStyle(.soft, for: .top)`（旧系统回退 `.safeAreaInset`）固定同一套 `AppTabHeader` 顶部栏，确保所有主栏目图标、标题、副标题、右侧玻璃按钮位置与字号完全对齐。
-- 主栏目的图标与 AI 悬浮入口使用薄荷绿品牌色；首页主按钮、选项选中态和标签栏同步为薄荷绿。
-- 三个主栏目的背景默认是纯黑或纯白，跟随「设置 → 外观」的系统 / 浅色 / 深色主题切换；只有加载卡片和启动状态使用带品牌底色的背景。
-- 首页内容支持左右滑动切换顶部模式：例如在推荐向左滑到最新，再向左依次进入日榜、周榜、月榜。
-- 设置项按平铺结构排列：「记忆与推荐」「首页推荐」与其他设置入口处于同一层级，不再单独划出分组。
-- 首页自动预览开启后默认使用 2 秒间隔、低画质和 5 张；可在 1–5 张之间调整。预览会从当前漫画章节中随机抽页、按页码升序加载并轮播；图片严格按原图比例铺满全屏容器且透传手势，不影响上下翻页。
-- **对话**：独立的 Agent 对话栏。可以让它搜索、打开漫画详情或直接开始阅读，搜索结果会以可点击卡片出现在对话里。
-- **我的**：账户资料、收藏、下载、个性化推荐开关、独立的图片质量页、内容过滤、阅读与外观子页、记忆管理与退出登录。
-
-iOS / iPadOS / macOS / visionOS 26 上使用系统原生 `TabView` 的 Liquid Glass 标签栏，以及 `safeAreaBar`、`scrollEdgeEffectStyle`、`glassEffect`、`GlassEffectContainer`（visionOS 与旧系统保留材质回退）等官方接口。内容延伸到安全区，控件以玻璃胶囊浮在安全区内之上。
 
 ## 功能
 
