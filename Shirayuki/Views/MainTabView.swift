@@ -158,6 +158,7 @@ struct MainTabView: View {
         }
         .tabViewStyle(.tabBarOnly)
         .tabBarMinimizeBehavior(.onScrollDown)
+        .tint(Color.almaMint)
     }
     #endif
 

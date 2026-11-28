@@ -40,7 +40,7 @@ struct HomeModeSelector: View {
                     if viewModel.isLoading {
                         ProgressView()
                             .controlSize(.small)
-                            .tint(style == .immersive ? .white : Color.accentColor)
+                            .tint(style == .immersive ? .white : Color.almaMint)
                             .padding(.leading, 4)
                     }
                 }
@@ -49,6 +49,7 @@ struct HomeModeSelector: View {
             .padding(.horizontal, 18)
             .padding(.vertical, 1)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .scrollClipDisabled()
     }
 
@@ -76,10 +77,10 @@ struct HomeModeSelector: View {
             .padding(.vertical, 7.5)
             .almaGlassEffect(
                 in: Capsule(style: .continuous),
-                tint: isSelected ? Color.accentColor.opacity(0.88) : nil,
+                tint: isSelected ? Color.almaMint.opacity(0.88) : nil,
                 interactive: true,
                 fallbackFill: isSelected
-                    ? AnyShapeStyle(Color.accentColor.opacity(0.90))
+                    ? AnyShapeStyle(Color.almaMint.opacity(0.92))
                     : AnyShapeStyle(Material.ultraThinMaterial),
                 fallbackTint: isSelected
                     ? Color.clear
@@ -103,7 +104,7 @@ struct HomeModeSelector: View {
             HStack(spacing: 6) {
                 Image(systemName: systemImage)
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(isActive ? Color.accentColor : chipForeground(isSelected: false))
+                    .foregroundStyle(isActive ? Color.almaMint : chipForeground(isSelected: false))
                 Text(title)
                     .font(.system(size: 13, weight: .semibold, design: .rounded))
                     .lineLimit(1)
@@ -115,12 +116,12 @@ struct HomeModeSelector: View {
             .padding(.vertical, 7.5)
             .almaGlassEffect(
                 in: Capsule(style: .continuous),
-                tint: isActive ? Color.accentColor.opacity(0.32) : nil,
+                tint: isActive ? Color.almaMint.opacity(0.32) : nil,
                 interactive: true,
                 fallbackFill: AnyShapeStyle(Material.ultraThinMaterial),
                 fallbackTint: Color.black.opacity(style == .immersive ? 0.30 : 0.0),
                 fallbackStroke: isActive
-                    ? Color.accentColor.opacity(0.75)
+                    ? Color.almaMint.opacity(0.75)
                     : Color.white.opacity(style == .immersive ? 0.24 : 0.18)
             )
         }
@@ -180,6 +181,7 @@ struct HomeHeaderBlock: View {
                 onModeSelected: onModeSelected
             )
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

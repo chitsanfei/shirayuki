@@ -122,7 +122,7 @@ struct ComicDetailView: View {
             consumeAgentReaderRoute()
             publishAgentPageContent()
         }
-        .agentPageContext(.detail(comicID: comicId))
+        .agentSurfaceHost(context: .detail(comicID: comicId))
         .onChange(of: navigation.pendingComicID) { _, _ in
             guard navigation.currentContext == .detail(comicID: comicId),
                   let nextComicID = navigation.consumePendingComic() else { return }

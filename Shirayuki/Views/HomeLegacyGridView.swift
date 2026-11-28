@@ -45,6 +45,7 @@ struct HomeLegacyGridView: View {
             }
         }
         .background { AppTabBackground() }
+        .agentSurfaceHost(context: .tab(AppTab.home.rawValue))
     }
 
     private var comicsSection: some View {

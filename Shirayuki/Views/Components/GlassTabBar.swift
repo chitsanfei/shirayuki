@@ -63,10 +63,10 @@ struct GlassTabBar: View {
             ZStack {
                 if isSelected {
                     Capsule(style: .continuous)
-                        .fill(Color.accentColor.opacity(colorScheme == .dark ? 0.24 : 0.14))
+                        .fill(Color.almaMint.opacity(colorScheme == .dark ? 0.26 : 0.15))
                         .overlay {
                             Capsule(style: .continuous)
-                                .stroke(Color.accentColor.opacity(0.22), lineWidth: 0.8)
+                                .stroke(Color.almaMint.opacity(0.28), lineWidth: 0.8)
                         }
                         .matchedGeometryEffect(id: "selectedTab", in: selectionNamespace)
                 }
@@ -78,7 +78,7 @@ struct GlassTabBar: View {
                     Text(tab.title)
                         .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium, design: .rounded))
                 }
-                .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                .foregroundStyle(isSelected ? Color.almaMint : Color.secondary)
             }
             .frame(maxWidth: .infinity)
             .frame(height: 50)

@@ -74,9 +74,11 @@ struct HomeRecommendedFeedView: View {
                 }
 
                 autoPreviewLayer
+                    .frame(width: pageWidth, height: pageHeight)
+                    .clipped()
 
                 topChrome
-                    .frame(maxHeight: .infinity, alignment: .top)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 
                 if !visibleComics.isEmpty {
                     bottomChrome
@@ -343,16 +345,13 @@ struct HomeRecommendedFeedView: View {
 
     private var feedStateView: some View {
         ZStack {
-            if viewModel.isLoading {
-                AppGlassBackdrop()
-            } else {
-                AppTabBackground()
-            }
+            AppTabBackground()
 
             VStack(spacing: 14) {
                 if viewModel.isLoading {
                     ProgressView()
                         .controlSize(.large)
+                        .tint(Color.almaMint)
                     Text(localization.text("feed.loading"))
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(.secondary)
@@ -393,6 +392,7 @@ struct HomeRecommendedFeedView: View {
             .padding(26)
             .almaGlassEffect(
                 in: RoundedRectangle(cornerRadius: 28, style: .continuous),
+                fallbackTint: Color.almaMint.opacity(0.08),
                 fallbackStroke: Color.primary.opacity(0.10)
             )
             .padding(.horizontal, 34)
@@ -458,9 +458,9 @@ struct HomeRecommendedFeedView: View {
             .padding(.vertical, 11)
             .almaGlassEffect(
                 in: Capsule(),
-                tint: Color.accentColor,
+                tint: Color.almaMint,
                 interactive: true,
-                fallbackFill: AnyShapeStyle(Color.accentColor),
+                fallbackFill: AnyShapeStyle(Color.almaMint),
                 fallbackStroke: Color.white.opacity(0.24)
             )
             .shadow(color: .black.opacity(0.25), radius: 10, y: 4)

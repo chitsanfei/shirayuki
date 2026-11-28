@@ -1,4 +1,11 @@
 import SwiftUI
+
+extension Color {
+    /// Brand mint used by the tab icons, Agent surfaces, and primary home actions.
+    static let almaMint = Color(red: 0.18, green: 0.62, blue: 0.47)
+    /// Soft mint used for illustrated icon borders and subtle glows.
+    static let almaMintSoft = Color(red: 0.56, green: 0.89, blue: 0.74)
+}
 import CoreGraphics
 
 // MARK: - Comic Cover Image

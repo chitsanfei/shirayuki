@@ -45,6 +45,7 @@ struct AppTabHeader<Trailing: View>: View {
 
             trailing
         }
+        .frame(maxWidth: .infinity)
         .frame(height: 56)
         .padding(.top, 2)
         .padding(.bottom, 8)
@@ -56,37 +57,27 @@ struct AppTabHeader<Trailing: View>: View {
     }
 
     private var iconBadge: some View {
-        ZStack {
-            Circle()
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            Color.accentColor.opacity(0.92),
-                            Color(red: 0.98, green: 0.55, blue: 0.72).opacity(0.78)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
+        Image(brandImage)
+            .resizable()
+            .scaledToFill()
+            .frame(width: 44, height: 44)
+            .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .stroke(
+                        Color.almaMintSoft.opacity(style == .overlay ? 0.82 : 0.62),
+                        lineWidth: 1
                     )
-                )
-            Image(icon)
-                .renderingMode(.template)
-                .resizable()
-                .scaledToFit()
-                .frame(width: 20, height: 20)
-                .foregroundStyle(.white)
-        }
-        .frame(width: 44, height: 44)
-        .overlay {
-            Circle().stroke(Color.white.opacity(style == .overlay ? 0.34 : 0.24), lineWidth: 0.8)
-        }
-        .shadow(color: .black.opacity(0.16), radius: 8, y: 3)
+            }
+            .shadow(color: .black.opacity(0.16), radius: 8, y: 3)
+            .accessibilityHidden(true)
     }
 
-    private var icon: String {
+    private var brandImage: String {
         switch tab {
-        case .home: return "KubaiHome"
-        case .chat: return "KubaiChat"
-        case .profile: return "KubaiProfile"
+        case .home: return "BrandTabHome"
+        case .chat: return "BrandTabChat"
+        case .profile: return "BrandTabProfile"
         }
     }
 

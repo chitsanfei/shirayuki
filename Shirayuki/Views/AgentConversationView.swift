@@ -197,10 +197,10 @@ struct AgentConversationView: View {
     private var overlayHeader: some View {
         HStack(spacing: 12) {
             ZStack {
-                Circle().fill(Color.accentColor.opacity(0.12))
+                Circle().fill(Color.almaMint.opacity(0.14))
                 Image(systemName: "sparkles")
                     .font(.system(size: 17, weight: .bold))
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(Color.almaMint)
             }
             .frame(width: 38, height: 38)
 
@@ -304,30 +304,16 @@ struct AgentConversationView: View {
 
     private var emptyConversation: some View {
         VStack(spacing: 14) {
-            ZStack {
-                Circle()
-                    .fill(
-                        LinearGradient(
-                            colors: [
-                                Color.accentColor.opacity(0.92),
-                                Color(red: 0.98, green: 0.55, blue: 0.72).opacity(0.78)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                Image("KubaiChat")
-                    .renderingMode(.template)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 28, height: 28)
-                    .foregroundStyle(.white)
-            }
-            .frame(width: 64, height: 64)
-            .overlay {
-                Circle().stroke(Color.white.opacity(0.28), lineWidth: 0.8)
-            }
-            .shadow(color: .black.opacity(0.16), radius: 10, y: 4)
+            Image("BrandChatHero")
+                .resizable()
+                .scaledToFill()
+                .frame(width: 84, height: 84)
+                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .stroke(Color.almaMintSoft.opacity(0.78), lineWidth: 1)
+                }
+                .shadow(color: Color.almaMint.opacity(0.24), radius: 18, y: 8)
 
             if presentation == .tab {
                 Text(localization.text("chat.empty.title"))
@@ -446,9 +432,9 @@ struct AgentConversationView: View {
                 HStack(alignment: .top, spacing: 10) {
                     Image(systemName: "sparkles")
                         .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(Color.almaMint)
                         .frame(width: 32, height: 32)
-                        .background(Color.accentColor.opacity(0.10), in: Circle())
+                        .background(Color.almaMint.opacity(0.12), in: Circle())
                     if let text = envelope.text, !text.isEmpty {
                         markdownText(text)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -533,9 +519,9 @@ struct AgentConversationView: View {
                         HStack(spacing: 10) {
                             Image(systemName: "book.closed")
                                 .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(Color.accentColor)
+                                .foregroundStyle(Color.almaMint)
                                 .frame(width: 30, height: 30)
-                                .background(Color.accentColor.opacity(0.10), in: Circle())
+                                .background(Color.almaMint.opacity(0.12), in: Circle())
 
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(row.title)
@@ -719,7 +705,7 @@ struct AgentConversationView: View {
                             .background(
                                 runtime.input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                                     ? AnyShapeStyle(Color.secondary.opacity(0.24))
-                                    : AnyShapeStyle(Color.accentColor),
+                                    : AnyShapeStyle(Color.almaMint),
                                 in: Circle()
                             )
                             .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
@@ -768,13 +754,13 @@ private struct AgentThinkingRow: View {
         TimelineView(.periodic(from: .now, by: 0.5)) { context in
             HStack(spacing: 10) {
                 ZStack {
-                    Circle().fill(Color.accentColor.opacity(0.12))
+                    Circle().fill(Color.almaMint.opacity(0.14))
                     Image("KubaiChat")
                         .renderingMode(.template)
                         .resizable()
                         .scaledToFit()
                         .frame(width: 15, height: 15)
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(Color.almaMint)
                         .opacity(pulsing ? 0.55 : 1)
                         .animation(
                             .easeInOut(duration: 0.9).repeatForever(autoreverses: true),

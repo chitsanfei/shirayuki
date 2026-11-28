@@ -165,13 +165,13 @@ struct AgentFloatingButton: View {
                     .shadow(color: .black.opacity(0.15), radius: 4, x: 0, y: 2)
             } else {
                 Circle()
-                    .fill(Color.accentColor)
+                    .fill(Color.almaMint)
                     .overlay(Circle().stroke(Color.white.opacity(0.24), lineWidth: 1))
                     .shadow(color: .black.opacity(0.24), radius: 14, x: 0, y: 7)
             }
             Image(systemName: "sparkles")
                 .font(.system(size: 22, weight: .bold))
-                .foregroundStyle(appearance.buttonStyle == .glass ? Color.accentColor : .white)
+                .foregroundStyle(appearance.buttonStyle == .glass ? Color.almaMint : .white)
         }
         .frame(width: buttonSize, height: buttonSize)
         .opacity(

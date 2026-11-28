@@ -8,6 +8,7 @@ struct FeedAutoPreviewPage: View {
     let total: Int
     let imageQuality: AppImageQuality
     @ObservedObject private var localization = AppLocalization.shared
+    @Environment(\.colorScheme) private var colorScheme
     #if os(iOS)
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     #endif
@@ -21,74 +22,76 @@ struct FeedAutoPreviewPage: View {
     }
 
     var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
+        GeometryReader { geometry in
+            ZStack {
+                colorScheme == .dark ? Color.black : Color.white
 
-            ComicAsyncImage(
-                url: image.url,
-                maximumPixelDimension: imageQuality.previewMaximumPixelDimension,
-                qualityOverride: imageQuality
-            )
-            .aspectRatio(contentMode: .fill)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .clipped()
-            .ignoresSafeArea()
+                ComicAsyncImage(
+                    url: image.url,
+                    maximumPixelDimension: imageQuality.previewMaximumPixelDimension,
+                    qualityOverride: imageQuality
+                )
+                .aspectRatio(contentMode: .fill)
+                .frame(width: geometry.size.width, height: geometry.size.height)
+                .clipped()
 
-            LinearGradient(
-                colors: [
-                    Color.black.opacity(0.62),
-                    Color.black.opacity(0.10),
-                    .clear
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .frame(height: 240)
-            .frame(maxHeight: .infinity, alignment: .top)
-            .ignoresSafeArea()
+                LinearGradient(
+                    colors: [
+                        Color.black.opacity(0.62),
+                        Color.black.opacity(0.10),
+                        .clear
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 240)
+                .frame(maxHeight: .infinity, alignment: .top)
 
-            LinearGradient(
-                colors: [
-                    .clear,
-                    Color.black.opacity(0.52),
-                    Color.black.opacity(0.86)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .frame(height: 480)
-            .frame(maxHeight: .infinity, alignment: .bottom)
-            .ignoresSafeArea()
+                LinearGradient(
+                    colors: [
+                        .clear,
+                        Color.black.opacity(0.52),
+                        Color.black.opacity(0.86)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 480)
+                .frame(maxHeight: .infinity, alignment: .bottom)
 
-            VStack {
-                HStack {
-                    Spacer()
-                    HStack(spacing: 5) {
-                        Image(systemName: "play.fill")
-                            .font(.system(size: 8, weight: .bold))
-                        Text(
-                            localization.text(
-                                "feed.preview.badge",
-                                index + 1,
-                                total
+                VStack {
+                    HStack {
+                        Spacer()
+                        HStack(spacing: 5) {
+                            Image(systemName: "play.fill")
+                                .font(.system(size: 8, weight: .bold))
+                            Text(
+                                localization.text(
+                                    "feed.preview.badge",
+                                    index + 1,
+                                    total
+                                )
                             )
+                            .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                        }
+                        .foregroundStyle(.white.opacity(0.92))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .almaGlassEffect(
+                            in: Capsule(),
+                            fallbackTint: Color.black.opacity(0.32),
+                            fallbackStroke: Color.white.opacity(0.20)
                         )
-                        .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                        Spacer()
                     }
-                    .foregroundStyle(.white.opacity(0.92))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .almaGlassEffect(
-                        in: Capsule(),
-                        fallbackTint: Color.black.opacity(0.32),
-                        fallbackStroke: Color.white.opacity(0.20)
-                    )
+                    .padding(.top, isCompactHeight ? 80 : 122)
                     Spacer()
                 }
-                .padding(.top, isCompactHeight ? 80 : 122)
-                Spacer()
             }
+            .frame(width: geometry.size.width, height: geometry.size.height)
+            .clipped()
         }
+        .ignoresSafeArea()
         .allowsHitTesting(false)
     }
 }
