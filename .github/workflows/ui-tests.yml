@@ -247,6 +247,8 @@ jobs:
           tar -xf /tmp/shirayuki-products-download/shirayuki-test-products.tar -C /tmp/shirayuki-dd
           xcrun simctl bootstatus "${{ steps.simulator.outputs.device_id }}" -b
           xcrun simctl ui "${{ steps.simulator.outputs.device_id }}" appearance light >/dev/null 2>&1 || true
+          xcrun simctl launch "${{ steps.simulator.outputs.device_id }}" com.apple.Preferences >/dev/null 2>&1 || true
+          xcrun simctl terminate "${{ steps.simulator.outputs.device_id }}" com.apple.Preferences >/dev/null 2>&1 || true
 
       - name: Run UI tests (${{ matrix.shard }})
         run: |

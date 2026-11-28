@@ -211,6 +211,8 @@ xcrun simctl status_bar "$SIMULATOR_ID" override \
   --cellularBars 4 \
   --batteryState charged \
   --batteryLevel 100 >/dev/null 2>&1 || true
+xcrun simctl launch "$SIMULATOR_ID" com.apple.Preferences >/dev/null 2>&1 || true
+xcrun simctl terminate "$SIMULATOR_ID" com.apple.Preferences >/dev/null 2>&1 || true
 
 rm -rf "$RESULT_BUNDLE" "$EXPORT_DIR"
 mkdir -p "$EXPORT_DIR" "$OUTPUT_DIR"

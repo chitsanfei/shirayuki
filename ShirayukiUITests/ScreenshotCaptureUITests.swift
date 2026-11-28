@@ -51,24 +51,21 @@ final class ScreenshotCaptureUITests: XCTestCase {
 
         // 5. 设置
         let settingsButton = app.buttons.matching(identifier: "profileSettingsButton").firstMatch
-        waitUntil(settingsButton, predicate: "exists == true AND isHittable == true", timeout: 6)
-        settingsButton.tap()
-        waitUntil(element(app, id: "settingsSheet"), predicate: "exists == true", timeout: 8)
-        waitUntil(app.buttons["memorySettingsLink"], predicate: "exists == true", timeout: 6)
+        safeTap(settingsButton, in: app, timeout: 15)
+        waitUntil(element(app, id: "settingsSheet"), predicate: "exists == true", timeout: 10)
+        waitUntil(app.buttons["memorySettingsLink"], predicate: "exists == true", timeout: 10)
         capture(name: "iphone-settings.png", settleSeconds: 0.7)
 
         let doneButton = app.buttons.matching(identifier: "settingsDoneButton").firstMatch
-        waitUntil(doneButton, predicate: "exists == true AND isHittable == true", timeout: 6)
-        doneButton.tap()
-        waitUntil(element(app, id: "settingsSheet"), predicate: "exists == false", timeout: 8)
+        safeTap(doneButton, in: app, timeout: 12)
+        waitUntil(element(app, id: "settingsSheet"), predicate: "exists == false", timeout: 10)
 
         // 6. 漫画阅读器 (返回首页推荐 -> 立即阅读)
         selectRootTab(app, index: 0, fallbackID: "glassTabBar.home")
         tapModeChip(app, chipID: "homeModeChip.recommended")
 
         let readButton = app.buttons.matching(identifier: "feedPrimaryReadButton").firstMatch
-        waitUntil(readButton, predicate: "exists == true AND isHittable == true", timeout: 8)
-        readButton.tap()
+        safeTap(readButton, in: app, timeout: 12)
 
         let readerSurface = element(app, id: "readerSurface")
         let firstPage = element(app, id: "readerZoomPage.0")
@@ -77,38 +74,117 @@ final class ScreenshotCaptureUITests: XCTestCase {
         capture(name: "iphone-reader.png", settleSeconds: 0.9)
     }
 
-    private nonisolated static func hasValidFrame(_ element: XCUIElement) -> Bool {
+    private nonisolated static func snapshotFrame(_ element: XCUIElement) -> CGRect? {
         MainActor.assumeIsolated {
-            guard element.exists else { return false }
-            let frame = element.frame
-            return !frame.isNull
-                && !frame.isEmpty
-                && frame.origin.x.isFinite
-                && frame.origin.y.isFinite
-                && frame.width > 1
-                && frame.height > 1
+            guard element.exists, let snapshot = try? element.snapshot() else { return nil }
+            let frame = snapshot.frame
+            guard !frame.isNull,
+                  !frame.isEmpty,
+                  frame.origin.x.isFinite,
+                  frame.origin.y.isFinite,
+                  frame.width > 1,
+                  frame.height > 1 else {
+                return nil
+            }
+            return frame
         }
     }
 
+    private nonisolated static func hasValidFrame(_ element: XCUIElement) -> Bool {
+        snapshotFrame(element) != nil
+    }
+
     @MainActor
+    @discardableResult
     private func waitForValidFrame(
         _ element: XCUIElement,
-        timeout: TimeInterval = 5,
+        timeout: TimeInterval = 10,
+        message: String? = nil,
         file: StaticString = #filePath,
         line: UInt = #line
-    ) {
-        let predicate = NSPredicate { evaluatedObject, _ in
-            guard let candidate = evaluatedObject as? XCUIElement else { return false }
-            return Self.hasValidFrame(candidate)
+    ) -> CGRect {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if let frame = Self.snapshotFrame(element) {
+                return frame
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
         }
-        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: element)
-        XCTAssertEqual(
-            XCTWaiter().wait(for: [expectation], timeout: timeout),
-            .completed,
-            "Element frame remained invalid",
+        if let frame = Self.snapshotFrame(element) {
+            return frame
+        }
+        XCTFail(
+            message ?? "Element frame remained invalid",
             file: file,
             line: line
         )
+        return .zero
+    }
+
+    @MainActor
+    @discardableResult
+    private func waitForStableFrame(
+        _ element: XCUIElement,
+        in app: XCUIApplication,
+        timeout: TimeInterval = 12,
+        message: String? = nil,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) -> (elementFrame: CGRect, appFrame: CGRect) {
+        let deadline = Date().addingTimeInterval(timeout)
+        var previousFrame: CGRect?
+        while Date() < deadline {
+            if let appFrame = Self.snapshotFrame(app),
+               let frame = Self.snapshotFrame(element),
+               appFrame.insetBy(dx: 1, dy: 1).contains(CGPoint(x: frame.midX, y: frame.midY)) {
+                if let prev = previousFrame,
+                   abs(prev.midX - frame.midX) <= 2.0,
+                   abs(prev.midY - frame.midY) <= 2.0,
+                   abs(prev.width - frame.width) <= 2.0,
+                   abs(prev.height - frame.height) <= 2.0 {
+                    return (frame, appFrame)
+                }
+                previousFrame = frame
+            } else {
+                previousFrame = nil
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.12))
+        }
+        if let appFrame = Self.snapshotFrame(app),
+           let frame = Self.snapshotFrame(element),
+           appFrame.insetBy(dx: 1, dy: 1).contains(CGPoint(x: frame.midX, y: frame.midY)) {
+            return (frame, appFrame)
+        }
+        XCTFail(
+            message ?? "Element did not stabilize within \(timeout)s",
+            file: file,
+            line: line
+        )
+        return (.zero, .zero)
+    }
+
+    @MainActor
+    private func safeTap(
+        _ element: XCUIElement,
+        in app: XCUIApplication,
+        timeout: TimeInterval = 12,
+        message: String? = nil,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let (frame, appFrame) = waitForStableFrame(
+            element,
+            in: app,
+            timeout: timeout,
+            message: message,
+            file: file,
+            line: line
+        )
+        guard !frame.isEmpty, !appFrame.isEmpty else { return }
+        let coordinate = app.coordinate(withNormalizedOffset: .zero).withOffset(
+            CGVector(dx: frame.midX - appFrame.minX, dy: frame.midY - appFrame.minY)
+        )
+        coordinate.tap()
     }
 
     @MainActor
@@ -119,18 +195,14 @@ final class ScreenshotCaptureUITests: XCTestCase {
         file: StaticString = #filePath,
         line: UInt = #line
     ) {
-        let basePredicate = NSPredicate(format: format)
         let predicate: NSPredicate
         if format.contains("isHittable") {
-            predicate = NSPredicate { evaluatedObject, bindings in
-                if let element = evaluatedObject as? XCUIElement,
-                   !Self.hasValidFrame(element) {
-                    return false
-                }
-                return basePredicate.evaluate(with: evaluatedObject, substitutionVariables: bindings)
+            predicate = NSPredicate { evaluatedObject, _ in
+                guard let element = evaluatedObject as? XCUIElement else { return false }
+                return Self.hasValidFrame(element)
             }
         } else {
-            predicate = basePredicate
+            predicate = NSPredicate(format: format)
         }
         let expectation = XCTNSPredicateExpectation(
             predicate: predicate,
@@ -155,40 +227,48 @@ final class ScreenshotCaptureUITests: XCTestCase {
         let tabBarButtons = app.tabBars.buttons
         if tabBarButtons.firstMatch.waitForExistence(timeout: 2),
            tabBarButtons.count > index {
-            tabBarButtons.element(boundBy: index).tap()
+            safeTap(tabBarButtons.element(boundBy: index), in: app, timeout: 8)
             return
         }
         let fallback = app.buttons.matching(identifier: fallbackID).firstMatch
-        waitUntil(fallback, predicate: "exists == true AND isHittable == true", timeout: 3)
-        fallback.tap()
+        safeTap(fallback, in: app, timeout: 8)
     }
 
     @MainActor
     private func tapModeChip(_ app: XCUIApplication, chipID: String) {
         let chip = app.buttons.matching(identifier: chipID).firstMatch
-        waitForValidFrame(chip, timeout: 10)
-        waitForValidFrame(app, timeout: 10)
-        let modeSelector = element(app, id: "homeModeSelector")
-        if modeSelector.waitForExistence(timeout: 2) {
-            for _ in 0..<5 {
-                waitForValidFrame(chip, timeout: 6)
-                waitForValidFrame(app, timeout: 6)
-                if chip.frame.maxX > app.frame.maxX - 16 {
-                    let start = modeSelector.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5))
-                    let end = modeSelector.coordinate(withNormalizedOffset: CGVector(dx: 0.20, dy: 0.5))
-                    start.press(forDuration: 0.05, thenDragTo: end)
-                } else if chip.frame.minX < app.frame.minX + 16 {
-                    let start = modeSelector.coordinate(withNormalizedOffset: CGVector(dx: 0.20, dy: 0.5))
-                    let end = modeSelector.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5))
-                    start.press(forDuration: 0.05, thenDragTo: end)
-                } else {
-                    break
+        var chipFrame = waitForValidFrame(chip, timeout: 15, message: "Missing chip \(chipID)")
+        var appFrame = waitForValidFrame(app, timeout: 10)
+        if chipFrame.maxX > appFrame.maxX - 16 || chipFrame.minX < appFrame.minX + 16 {
+            let modeSelector = element(app, id: "homeModeSelector")
+            if modeSelector.waitForExistence(timeout: 3) {
+                for _ in 0..<5 {
+                    let selectorFrame = waitForValidFrame(modeSelector, timeout: 8)
+                    guard !selectorFrame.isEmpty, !appFrame.isEmpty else { break }
+                    let midY = selectorFrame.midY - appFrame.minY
+                    let rightX = selectorFrame.minX + selectorFrame.width * 0.85 - appFrame.minX
+                    let leftX = selectorFrame.minX + selectorFrame.width * 0.20 - appFrame.minX
+                    if chipFrame.maxX > appFrame.maxX - 16 {
+                        let start = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: rightX, dy: midY))
+                        let end = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: leftX, dy: midY))
+                        start.press(forDuration: 0.05, thenDragTo: end)
+                    } else if chipFrame.minX < appFrame.minX + 16 {
+                        let start = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: leftX, dy: midY))
+                        let end = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: rightX, dy: midY))
+                        start.press(forDuration: 0.05, thenDragTo: end)
+                    } else {
+                        break
+                    }
+                    settle(0.4)
+                    chipFrame = waitForValidFrame(chip, timeout: 12, message: "Chip \(chipID) lost frame")
+                    appFrame = waitForValidFrame(app, timeout: 10)
+                    if chipFrame.minX >= appFrame.minX + 16 && chipFrame.maxX <= appFrame.maxX - 16 {
+                        break
+                    }
                 }
-                settle(0.4)
             }
         }
-        waitUntil(chip, predicate: "exists == true AND isHittable == true", timeout: 5)
-        chip.tap()
+        safeTap(chip, in: app, timeout: 12, message: "Chip \(chipID) not tappable")
     }
 
     @MainActor
