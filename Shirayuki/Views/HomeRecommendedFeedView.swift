@@ -59,12 +59,17 @@ struct HomeRecommendedFeedView: View {
     }
 
     var body: some View {
-        Group {
-            if usesStackedHeader {
-                stackedLayout
-            } else {
-                overlayLayout
+        GeometryReader { geometry in
+            ZStack {
+                feedContent(
+                    width: geometry.size.width,
+                    height: geometry.size.height,
+                    previewTopInset: 0
+                )
+
+                chromeOverlay
             }
+            .frame(width: geometry.size.width, height: geometry.size.height)
         }
         .background { AppTabBackground() }
         #if os(iOS)
@@ -152,12 +157,12 @@ struct HomeRecommendedFeedView: View {
 
     // MARK: - Pager
 
-    private var pager: some View {
+    private func pager(pageWidth: CGFloat, pageHeight: CGFloat) -> some View {
         ScrollView(.vertical, showsIndicators: false) {
             LazyVStack(spacing: 0) {
                 ForEach(visibleComics) { comic in
                     FeedArtworkView(comic: comic)
-                        .containerRelativeFrame([.horizontal, .vertical])
+                        .frame(width: pageWidth, height: pageHeight)
                         .clipped()
                         .contentShape(Rectangle())
                         .onTapGesture {
@@ -185,62 +190,36 @@ struct HomeRecommendedFeedView: View {
 
     // MARK: - Chrome
 
-    /// iPad and Mac render the native tab bar at the top; a stacked header
-    /// keeps it in the safe area. iPhone keeps the immersive overlay.
-    private var usesStackedHeader: Bool {
-        #if os(iOS)
-        UIDevice.current.userInterfaceIdiom != .phone
-        #else
-        true
-        #endif
-    }
+    private var chromeOverlay: some View {
+        VStack(spacing: 0) {
+            topChrome(style: visibleComics.isEmpty ? .standard : .immersive)
 
-    private var overlayLayout: some View {
-        GeometryReader { geometry in
-            ZStack {
-                feedContent(
-                    width: geometry.size.width,
-                    height: geometry.size.height
-                )
+            Spacer(minLength: 0)
 
-                topChrome(style: visibleComics.isEmpty ? .standard : .immersive)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            if !visibleComics.isEmpty {
+                bottomChrome
             }
-            .frame(width: geometry.size.width, height: geometry.size.height)
         }
+        .safeAreaPadding(.top)
+        .safeAreaPadding(.bottom)
+        .safeAreaPadding(.horizontal)
     }
 
-    private var stackedLayout: some View {
-        GeometryReader { geometry in
-            feedContent(
-                width: geometry.size.width,
-                height: geometry.size.height
-            )
-        }
-        .safeAreaInset(edge: .top, spacing: 0) {
-            topChrome(style: .standard)
-                .padding(.bottom, 8)
-                .frame(maxWidth: .infinity)
-                .background { AppTabBackground() }
-        }
-    }
-
-    private func feedContent(width: CGFloat, height: CGFloat) -> some View {
+    private func feedContent(
+        width: CGFloat,
+        height: CGFloat,
+        previewTopInset: CGFloat
+    ) -> some View {
         ZStack {
             if visibleComics.isEmpty {
                 feedStateView
             } else {
-                pager
+                pager(pageWidth: width, pageHeight: height)
             }
 
-            autoPreviewLayer(topInset: 0)
+            autoPreviewLayer(topInset: previewTopInset)
                 .frame(width: width, height: height)
                 .clipped()
-
-            if !visibleComics.isEmpty {
-                bottomChrome
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-            }
         }
         .frame(width: width, height: height)
         .background { AppTabBackground() }

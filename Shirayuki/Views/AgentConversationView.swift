@@ -69,7 +69,6 @@ struct AgentConversationView: View {
     @EnvironmentObject private var uiState: AgentUIState
     @EnvironmentObject private var navigation: AppNavigationCoordinator
     @ObservedObject private var localization = AppLocalization.shared
-    @Environment(\.glassTabBarReservedHeight) private var tabBarReserved
     @State private var showsHistory = false
 
     init(
@@ -718,7 +717,7 @@ struct AgentConversationView: View {
             }
             .padding(.horizontal, presentation == .tab ? 16 : 12)
             .padding(.top, presentation == .tab ? 8 : 12)
-            .padding(.bottom, presentation == .tab ? tabBarReserved + 6 : 12)
+            .padding(.bottom, presentation == .tab ? 8 : 12)
         }
         .background(presentation == .tab ? Color.clear : Color.secondary.opacity(0.04))
     }

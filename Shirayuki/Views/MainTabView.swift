@@ -1,7 +1,4 @@
 import SwiftUI
-#if canImport(UIKit)
-import UIKit
-#endif
 
 /// Switches between authentication, restoration, and the primary tab hierarchy.
 struct MainTabView: View {
@@ -81,20 +78,9 @@ struct MainTabView: View {
     }
 
     private var nativeShell: some View {
+        // Native TabView owns its safe area; do not reserve a second tab bar.
         shellContent
-            .environment(\.glassTabBarReservedHeight, nativeTabBarReserved)
-    }
-
-    /// iPhone uses a floating bottom tab bar; iPad and Mac use the top tab bar,
-    /// so only phone-sized devices need bottom clearance.
-    private var nativeTabBarReserved: CGFloat {
-        #if os(iOS)
-        showsTabBar && UIDevice.current.userInterfaceIdiom == .phone
-            ? GlassTabBarMetrics.reservedHeight
-            : 0
-        #else
-        0
-        #endif
+            .environment(\.glassTabBarReservedHeight, 0)
     }
 
     private var legacyShell: some View {
