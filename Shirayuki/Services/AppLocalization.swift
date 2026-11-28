@@ -550,6 +550,60 @@ nonisolated private enum AppLocalizationCatalog {
             .english: "Configure a model and API key before automatic summaries can run.",
             .japanese: "モデルと API キーを設定すると自動サマリーが動きます。"
         ],
+        "settings.feedPreview": [
+            .simplifiedChinese: "首页推荐",
+            .traditionalChinese: "首頁推薦",
+            .english: "Home Feed",
+            .japanese: "ホームフィード"
+        ],
+        "settings.feedPreview.auto": [
+            .simplifiedChinese: "自动预览",
+            .traditionalChinese: "自動預覽",
+            .english: "Auto Preview",
+            .japanese: "自動プレビュー"
+        ],
+        "settings.feedPreview.auto.subtitle": [
+            .simplifiedChinese: "自动加载当前推荐漫画的前 5 张并按间隔轮播",
+            .traditionalChinese: "自動載入目前推薦漫畫的前 5 張並按間隔輪播",
+            .english: "Load the first 5 pages of the active recommended comic and cycle them.",
+            .japanese: "おすすめ漫画の最初の5ページを読み込み、間隔をあけて切り替えます。"
+        ],
+        "settings.feedPreview.interval": [
+            .simplifiedChinese: "切换间隔",
+            .traditionalChinese: "切換間隔",
+            .english: "Switch Interval",
+            .japanese: "切り替え間隔"
+        ],
+        "settings.feedPreview.quality": [
+            .simplifiedChinese: "预览画质",
+            .traditionalChinese: "預覽畫質",
+            .english: "Preview Quality",
+            .japanese: "プレビュー画質"
+        ],
+        "settings.feedPreview.seconds": [
+            .simplifiedChinese: "%d 秒",
+            .traditionalChinese: "%d 秒",
+            .english: "%d sec",
+            .japanese: "%d 秒"
+        ],
+        "settings.feedPreview.disclaimer": [
+            .simplifiedChinese: "仅在首页推荐生效。预览图会按所选画质下载并缓存；关闭后不再自动加载。",
+            .traditionalChinese: "僅在首頁推薦生效。預覽圖會按所選畫質下載並快取；關閉後不再自動載入。",
+            .english: "Only affects the recommended feed. Preview pages are downloaded and cached at the selected quality; turning this off stops automatic loading.",
+            .japanese: "おすすめフィードのみ対象。選択した画質でダウンロード・キャッシュし、オフにすると自動読み込みを停止します。"
+        ],
+        "feed.preview.badge": [
+            .simplifiedChinese: "自动预览 %d/%d",
+            .traditionalChinese: "自動預覽 %d/%d",
+            .english: "Auto preview %d/%d",
+            .japanese: "自動プレビュー %d/%d"
+        ],
+        "feed.preview.loading": [
+            .simplifiedChinese: "正在加载预览…",
+            .traditionalChinese: "正在載入預覽…",
+            .english: "Loading preview…",
+            .japanese: "プレビューを読み込み中…"
+        ],
         "memory.section.strength": [
             .simplifiedChinese: "推荐强度",
             .traditionalChinese: "推薦強度",

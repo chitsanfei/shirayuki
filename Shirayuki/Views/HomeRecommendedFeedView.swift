@@ -12,6 +12,9 @@ struct HomeRecommendedFeedView: View {
     @ObservedObject var viewModel: HomeViewModel
     @ObservedObject private var localization = AppLocalization.shared
     @ObservedObject private var preferences = FeedPreferenceStore.shared
+    @ObservedObject private var autoPreviewSettings = FeedAutoPreviewStore.shared
+    @ObservedObject private var imageQualityStore = AppImageQualityStore.shared
+    @StateObject private var autoPreview = FeedAutoPreviewController()
     @EnvironmentObject private var navigation: AppNavigationCoordinator
     @EnvironmentObject private var blockedWords: UserDefaultsBlockedWordRepository
     @Environment(\.glassTabBarReservedHeight) private var tabBarReserved
@@ -71,6 +74,8 @@ struct HomeRecommendedFeedView: View {
                     pager(pageWidth: pageWidth, pageHeight: pageHeight)
                 }
 
+                autoPreviewLayer
+
                 topChrome
                     .frame(maxHeight: .infinity, alignment: .top)
 
@@ -80,6 +85,8 @@ struct HomeRecommendedFeedView: View {
                 }
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
+            .animation(.easeInOut(duration: 0.25), value: autoPreview.hasImages)
+            .animation(.easeInOut(duration: 0.25), value: autoPreview.currentIndex)
         }
         .background(Color.black)
         #if os(iOS)
@@ -116,6 +123,49 @@ struct HomeRecommendedFeedView: View {
                 Task { await viewModel.loadNextPage() }
             } else {
                 loadMoreIfNeeded()
+            }
+        }
+        .task(id: previewTaskKey) {
+            guard autoPreviewSettings.isEnabled, let comic = activeComic else {
+                autoPreview.stop()
+                return
+            }
+            autoPreview.start(
+                comicID: comic.id,
+                interval: autoPreviewSettings.interval,
+                quality: imageQualityStore.imageQuality
+            )
+        }
+        .onDisappear {
+            autoPreview.stop()
+        }
+    }
+
+    private var previewTaskKey: String {
+        let comicID = activeComic?.id ?? "none"
+        return "\(comicID)|\(autoPreviewSettings.isEnabled)|\(autoPreviewSettings.interval.rawValue)|\(imageQualityStore.imageQuality.rawValue)"
+    }
+
+    @ViewBuilder
+    private var autoPreviewLayer: some View {
+        if autoPreviewSettings.isEnabled,
+           let activeComic,
+           autoPreview.comicID == activeComic.id {
+            if autoPreview.hasImages,
+               autoPreview.images.indices.contains(autoPreview.currentIndex) {
+                FeedAutoPreviewPage(
+                    image: autoPreview.images[autoPreview.currentIndex],
+                    index: autoPreview.currentIndex,
+                    total: autoPreview.images.count,
+                    imageQuality: imageQualityStore.imageQuality
+                )
+                .id("\(activeComic.id)-\(autoPreview.currentIndex)")
+                .transition(.opacity)
+            } else if autoPreview.isLoading {
+                FeedAutoPreviewLoadingBadge()
+                    .padding(.top, isCompactHeight ? 82 : 124)
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    .transition(.opacity)
             }
         }
     }

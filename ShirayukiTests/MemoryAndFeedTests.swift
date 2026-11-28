@@ -48,6 +48,15 @@ final class MemoryAndFeedTests: XCTestCase {
         XCTAssertEqual(profile?.dislikedTags, ["恋爱"])
     }
 
+    @MainActor
+    func testAutoPreviewUsesFivePagesAndExpectedIntervals() {
+        XCTAssertEqual(FeedAutoPreviewStore.pageCount, 5)
+        XCTAssertEqual(
+            FeedAutoPreviewInterval.allCases.map(\.seconds),
+            [3, 5, 8]
+        )
+    }
+
     func testPromptLanguageNamesAreStable() {
         XCTAssertEqual(AppLanguage.simplifiedChinese.promptName, "Simplified Chinese")
         XCTAssertEqual(AppLanguage.traditionalChinese.promptName, "Traditional Chinese")
