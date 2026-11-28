@@ -152,12 +152,12 @@ struct HomeRecommendedFeedView: View {
 
     // MARK: - Pager
 
-    private func pager(pageWidth: CGFloat, pageHeight: CGFloat) -> some View {
+    private var pager: some View {
         ScrollView(.vertical, showsIndicators: false) {
             LazyVStack(spacing: 0) {
                 ForEach(visibleComics) { comic in
                     FeedArtworkView(comic: comic)
-                        .frame(width: pageWidth, height: pageHeight)
+                        .containerRelativeFrame([.horizontal, .vertical])
                         .clipped()
                         .contentShape(Rectangle())
                         .onTapGesture {
@@ -230,7 +230,7 @@ struct HomeRecommendedFeedView: View {
             if visibleComics.isEmpty {
                 feedStateView
             } else {
-                pager(pageWidth: width, pageHeight: height)
+                pager
             }
 
             autoPreviewLayer(topInset: 0)
@@ -643,6 +643,7 @@ struct FeedArtworkView: View {
                 } else {
                     ComicCoverImage(url: comic.thumb.url)
                         .frame(width: geometry.size.width, height: geometry.size.height)
+                        .scaleEffect(1.04)
                         .clipped()
                 }
 
