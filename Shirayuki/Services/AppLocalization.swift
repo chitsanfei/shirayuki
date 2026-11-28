@@ -16,6 +16,16 @@ nonisolated enum AppLanguage: String, CaseIterable, Identifiable {
         Locale(identifier: rawValue)
     }
 
+    /// English name used when asking the LLM to write in this language.
+    var promptName: String {
+        switch self {
+        case .simplifiedChinese: return "Simplified Chinese"
+        case .traditionalChinese: return "Traditional Chinese"
+        case .english: return "English"
+        case .japanese: return "Japanese"
+        }
+    }
+
     var displayName: String {
         switch self {
         case .simplifiedChinese: return "简体中文"
@@ -509,6 +519,36 @@ nonisolated private enum AppLocalizationCatalog {
             .traditionalChinese: "輸入標籤",
             .english: "Tag name",
             .japanese: "タグ名"
+        ],
+        "memory.autoRefresh": [
+            .simplifiedChinese: "自动总结",
+            .traditionalChinese: "自動總結",
+            .english: "Auto Summary",
+            .japanese: "自動サマリー"
+        ],
+        "memory.autoRefresh.subtitle": [
+            .simplifiedChinese: "每天最多一次，用已配置的模型更新口味画像",
+            .traditionalChinese: "每天最多一次，用已設定的模型更新口味畫像",
+            .english: "Refresh the taste profile with your model, at most once a day.",
+            .japanese: "設定済みモデルで1日1回まで好みを更新します。"
+        ],
+        "memory.autoRefresh.disclaimer": [
+            .simplifiedChinese: "开启后，应用在启动或回到前台且距上次总结超过 24 小时时，会自动把行为摘要发送到模型服务。",
+            .traditionalChinese: "開啟後，應用程式在啟動或回到前景且距上次總結超過 24 小時時，會自動把行為摘要傳送到模型服務。",
+            .english: "When enabled, launch or foregrounding sends the behavior digest to your model if 24 hours have passed since the last summary.",
+            .japanese: "有効にすると、起動時または前面復帰時に24時間以上経過していれば行動サマリーをモデルへ送信します。"
+        ],
+        "memory.autoRefresh.last": [
+            .simplifiedChinese: "上次总结：%@",
+            .traditionalChinese: "上次總結：%@",
+            .english: "Last summary: %@",
+            .japanese: "前回のサマリー：%@"
+        ],
+        "memory.autoRefresh.requiresConfig": [
+            .simplifiedChinese: "先配置模型与 API Key，自动总结才会运行。",
+            .traditionalChinese: "先設定模型與 API Key，自動總結才會執行。",
+            .english: "Configure a model and API key before automatic summaries can run.",
+            .japanese: "モデルと API キーを設定すると自動サマリーが動きます。"
         ],
         "memory.section.strength": [
             .simplifiedChinese: "推荐强度",
@@ -1379,6 +1419,18 @@ nonisolated private enum AppLocalizationCatalog {
             .traditionalChinese: "Agent 請求失敗。",
             .english: "The Agent request failed.",
             .japanese: "Agentのリクエストに失敗しました。"
+        ],
+        "reader.hint.nextChapter": [
+            .simplifiedChinese: "继续上滑进入下一话",
+            .traditionalChinese: "繼續上滑進入下一話",
+            .english: "Swipe up again for the next chapter",
+            .japanese: "もう一度上へスワイプで次の話"
+        ],
+        "reader.hint.previousChapter": [
+            .simplifiedChinese: "继续下滑进入上一话",
+            .traditionalChinese: "繼續下滑進入上一話",
+            .english: "Swipe down again for the previous chapter",
+            .japanese: "もう一度下へスワイプで前の話"
         ],
         "agent.toolCalls": [
             .simplifiedChinese: "%d 个工具调用",

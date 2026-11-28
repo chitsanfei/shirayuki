@@ -48,6 +48,13 @@ final class MemoryAndFeedTests: XCTestCase {
         XCTAssertEqual(profile?.dislikedTags, ["恋爱"])
     }
 
+    func testPromptLanguageNamesAreStable() {
+        XCTAssertEqual(AppLanguage.simplifiedChinese.promptName, "Simplified Chinese")
+        XCTAssertEqual(AppLanguage.traditionalChinese.promptName, "Traditional Chinese")
+        XCTAssertEqual(AppLanguage.english.promptName, "English")
+        XCTAssertEqual(AppLanguage.japanese.promptName, "Japanese")
+    }
+
     func testFeedMemoryBiasNormalizesAndMatches() {
         let bias = FeedMemoryBias(
             likedTags: [FeedMemoryBias.normalize("  治愈 ")],

@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 private enum ReaderLayout {
     static let topToolbarHeight: CGFloat = 64
@@ -179,17 +182,50 @@ private struct ReaderPageFramePreferenceKey: PreferenceKey {
     }
 }
 
+/// Vertical edge positions used to detect an extra swipe past the first/last page.
+private struct ReaderVerticalEdgeMetrics: Equatable {
+    var top: CGFloat?
+    var bottom: CGFloat?
+
+    static let zero = ReaderVerticalEdgeMetrics(top: nil, bottom: nil)
+}
+
+private struct ReaderVerticalEdgePreferenceKey: PreferenceKey {
+    static var defaultValue = ReaderVerticalEdgeMetrics.zero
+
+    static func reduce(
+        value: inout ReaderVerticalEdgeMetrics,
+        nextValue: () -> ReaderVerticalEdgeMetrics
+    ) {
+        let next = nextValue()
+        if let top = next.top {
+            value.top = top
+        }
+        if let bottom = next.bottom {
+            value.bottom = bottom
+        }
+    }
+}
+
 /// Vertically scrolling reader with zoom and visible-page tracking.
 struct VerticalReader: View {
     @ObservedObject var viewModel: ReaderViewModel
     @State private var scale: CGFloat = 1.0
     @State private var lastScale: CGFloat = 1.0
+    @State private var edgeMetrics = ReaderVerticalEdgeMetrics.zero
+    @State private var isAtTop = false
+    @State private var isAtBottom = false
+    @State private var dragTracking = false
+    @State private var dragStartedAtTop = false
+    @State private var dragStartedAtBottom = false
     
     var body: some View {
         ScrollViewReader { proxy in
             GeometryReader { geometry in
                 ScrollView {
                     LazyVStack(spacing: 0) {
+                        verticalEdgeSentinel(isTop: true)
+
                         ForEach(Array(viewModel.images.enumerated()), id: \.element.uid) { index, image in
                             ComicAsyncImage(
                                 url: image.url,
@@ -217,11 +253,22 @@ struct VerticalReader: View {
                                     }
                                 }
                         }
+
+                        verticalEdgeSentinel(isTop: false)
                     }
                 }
                 .coordinateSpace(name: "readerVerticalScroll")
                 .onPreferenceChange(ReaderPageFramePreferenceKey.self) { frames in
                     updateCurrentPage(using: frames, viewportHeight: geometry.size.height)
+                }
+                .onPreferenceChange(ReaderVerticalEdgePreferenceKey.self) { metrics in
+                    edgeMetrics = metrics
+                    isAtTop = (metrics.top ?? 0) >= -8
+                    if let bottom = metrics.bottom {
+                        isAtBottom = bottom <= geometry.size.height + 32
+                    } else {
+                        isAtBottom = false
+                    }
                 }
                 .onChange(of: viewModel.scrollTargetPage) { _, target in
                     guard let target else { return }
@@ -276,11 +323,101 @@ struct VerticalReader: View {
         .simultaneousGesture(
             DragGesture(minimumDistance: 8)
                 .onChanged { _ in
+                    if !dragTracking {
+                        dragTracking = true
+                        dragStartedAtTop = isAtTop
+                        dragStartedAtBottom = isAtBottom
+                    }
                     if viewModel.showToolbar {
                         viewModel.hideToolbar()
                     }
                 }
+                .onEnded { value in
+                    let startedAtTop = dragStartedAtTop
+                    let startedAtBottom = dragStartedAtBottom
+                    dragTracking = false
+                    dragStartedAtTop = false
+                    dragStartedAtBottom = false
+
+                    let dx = value.translation.width
+                    let dy = value.translation.height
+                    guard abs(dy) > 50,
+                          abs(dy) > abs(dx) * 1.2,
+                          !viewModel.isLoading else { return }
+
+                    if startedAtBottom, dy < 0, !viewModel.isLastChapter {
+                        isAtTop = false
+                        isAtBottom = false
+                        #if os(iOS)
+                        UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
+                        #endif
+                        Task { await viewModel.goNextChapter() }
+                    } else if startedAtTop, dy > 0, !viewModel.isFirstChapter {
+                        isAtTop = false
+                        isAtBottom = false
+                        #if os(iOS)
+                        UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
+                        #endif
+                        Task { await viewModel.goPreviousChapter(startingPage: .max) }
+                    }
+                }
         )
+        .overlay(alignment: .top) {
+            if isAtTop, !viewModel.isFirstChapter, !viewModel.showToolbar {
+                chapterEdgeHint(
+                    key: "reader.hint.previousChapter",
+                    systemImage: "chevron.down"
+                )
+                .padding(.top, 70)
+                .transition(.opacity)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if isAtBottom, !viewModel.isLastChapter, !viewModel.showToolbar {
+                chapterEdgeHint(
+                    key: "reader.hint.nextChapter",
+                    systemImage: "chevron.up"
+                )
+                .padding(.bottom, 30)
+                .transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: isAtTop)
+        .animation(.easeInOut(duration: 0.2), value: isAtBottom)
+    }
+
+    private func chapterEdgeHint(key: String, systemImage: String) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: systemImage)
+                .font(.system(size: 9, weight: .bold))
+            Text(AppLocalization.text(key))
+                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+        }
+        .foregroundStyle(.white.opacity(0.9))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .almaGlassEffect(
+            in: Capsule(),
+            fallbackTint: Color.black.opacity(0.32),
+            fallbackStroke: Color.white.opacity(0.18)
+        )
+        .allowsHitTesting(false)
+    }
+
+    private func verticalEdgeSentinel(isTop: Bool) -> some View {
+        Color.clear
+            .frame(height: 1)
+            .background {
+                GeometryReader { proxy in
+                    Color.clear.preference(
+                        key: ReaderVerticalEdgePreferenceKey.self,
+                        value: ReaderVerticalEdgeMetrics(
+                            top: isTop ? proxy.frame(in: .named("readerVerticalScroll")).minY : nil,
+                            bottom: isTop ? nil : proxy.frame(in: .named("readerVerticalScroll")).maxY
+                        )
+                    )
+                }
+            }
     }
     
     private func updateCurrentPage(using frames: [ReaderPageFrame], viewportHeight: CGFloat) {
@@ -301,6 +438,7 @@ struct VerticalReader: View {
 /// Horizontally paged reader driven by programmatic selection.
 struct HorizontalReader: View {
     @ObservedObject var viewModel: ReaderViewModel
+    @State private var dragStartPage: Int?
     
     var body: some View {
         TabView(
@@ -334,6 +472,40 @@ struct HorizontalReader: View {
                 .onChanged { _ in
                     if viewModel.showToolbar {
                         viewModel.hideToolbar()
+                    }
+                }
+        )
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 24)
+                .onChanged { _ in
+                    if dragStartPage == nil {
+                        dragStartPage = viewModel.currentPageIndex
+                    }
+                }
+                .onEnded { value in
+                    let startPage = dragStartPage ?? viewModel.currentPageIndex
+                    dragStartPage = nil
+                    let dx = value.translation.width
+                    let dy = value.translation.height
+                    guard abs(dx) > 60,
+                          abs(dx) > abs(dy) * 1.2,
+                          !viewModel.isLoading,
+                          !viewModel.images.isEmpty else { return }
+
+                    if dx < 0,
+                       startPage >= viewModel.images.count - 1,
+                       !viewModel.isLastChapter {
+                        #if os(iOS)
+                        UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
+                        #endif
+                        Task { await viewModel.goNextChapter() }
+                    } else if dx > 0,
+                              startPage == 0,
+                              !viewModel.isFirstChapter {
+                        #if os(iOS)
+                        UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
+                        #endif
+                        Task { await viewModel.goPreviousChapter(startingPage: .max) }
                     }
                 }
         )

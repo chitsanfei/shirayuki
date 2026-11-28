@@ -22,6 +22,7 @@ struct MemorySettingsView: View {
                 profileCard
                 tagsCard
                 strengthCard
+                autoRefreshCard
                 signalsCard
                 resetCard
             }
@@ -41,6 +42,16 @@ struct MemorySettingsView: View {
         #endif
         .onAppear { loadDrafts() }
         .onChange(of: memory.profile?.updatedAt) { _, _ in loadDrafts() }
+        .onChange(of: memory.autoRefreshEnabled) { _, enabled in
+            guard enabled else { return }
+            Task { @MainActor in
+                await memory.autoRefreshIfNeeded(
+                    behaviorDigest: preferences.behaviorDigest(languageName: languageNameForPrompt),
+                    languageName: languageNameForPrompt,
+                    llmSettings: llmSettings
+                )
+            }
+        }
         .confirmationDialog(
             localization.text("memory.reset"),
             isPresented: $showsResetConfirmation,
@@ -229,6 +240,61 @@ struct MemorySettingsView: View {
                     }
                 }
                 .tint(Color.accentColor)
+            }
+        }
+    }
+
+    private var autoRefreshCard: some View {
+        GlassCard(cornerRadius: 24, padding: 16) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(Color.accentColor)
+                        .frame(width: 34, height: 34)
+                        .background(Color.accentColor.opacity(0.12), in: Circle())
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(localization.text("memory.autoRefresh"))
+                            .font(.system(size: 16, weight: .bold))
+                        Text(localization.text("memory.autoRefresh.subtitle"))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    Spacer(minLength: 8)
+
+                    Toggle("", isOn: $memory.autoRefreshEnabled)
+                        .labelsHidden()
+                        .tint(Color.accentColor)
+                        .accessibilityIdentifier("memoryAutoRefreshToggle")
+                }
+
+                Text(localization.text("memory.autoRefresh.disclaimer"))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if memory.autoRefreshEnabled {
+                    if llmSettings.configuration == nil || !llmSettings.hasAPIKey {
+                        Label(
+                            localization.text("memory.autoRefresh.requiresConfig"),
+                            systemImage: "exclamationmark.triangle.fill"
+                        )
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.orange)
+                    } else if let last = memory.lastGeneratedAt {
+                        Text(
+                            localization.text(
+                                "memory.autoRefresh.last",
+                                last.formatted(date: .abbreviated, time: .shortened)
+                            )
+                        )
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                    }
+                }
             }
         }
     }
@@ -457,12 +523,7 @@ struct MemorySettingsView: View {
     }
 
     private var languageNameForPrompt: String {
-        switch localization.language {
-        case .simplifiedChinese: return "Simplified Chinese"
-        case .traditionalChinese: return "Traditional Chinese"
-        case .english: return "English"
-        case .japanese: return "Japanese"
-        }
+        localization.language.promptName
     }
 
     // MARK: - Actions

@@ -557,10 +557,51 @@ struct SettingsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var viewModel = SettingsViewModel()
     @ObservedObject private var localization = AppLocalization.shared
+    @ObservedObject private var memory = UserMemoryStore.shared
     
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    NavigationLink {
+                        MemorySettingsView()
+                    } label: {
+                        SettingsCategoryRow(
+                            icon: "brain.head.profile",
+                            title: localization.text("settings.memory"),
+                            subtitle: localization.text("settings.memory.subtitle")
+                        )
+                    }
+                    .accessibilityIdentifier("memorySettingsLink")
+
+                    HStack(spacing: 12) {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(Color.accentColor)
+                            .frame(width: 32, height: 32)
+                            .background(Color.accentColor.opacity(0.12), in: Circle())
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(localization.text("memory.autoRefresh"))
+                                .font(.system(size: 15, weight: .medium))
+                            Text(localization.text("memory.autoRefresh.subtitle"))
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        Spacer(minLength: 8)
+
+                        Toggle("", isOn: $memory.autoRefreshEnabled)
+                            .labelsHidden()
+                            .tint(Color.accentColor)
+                            .accessibilityIdentifier("settingsMemoryAutoRefreshToggle")
+                    }
+                    .padding(.vertical, 2)
+                } header: {
+                    Text(localization.text("settings.memory"))
+                }
+
                 Section {
                     NavigationLink {
                         AgentSettingsView()
@@ -572,17 +613,6 @@ struct SettingsSheet: View {
                         )
                     }
                     .accessibilityIdentifier("agentSettingsLink")
-
-                    NavigationLink {
-                        MemorySettingsView()
-                    } label: {
-                        SettingsCategoryRow(
-                            icon: "brain.head.profile",
-                            title: localization.text("settings.memory"),
-                            subtitle: localization.text("settings.memory.subtitle")
-                        )
-                    }
-                    .accessibilityIdentifier("memorySettingsLink")
 
                     NavigationLink {
                         BlockedWordsSettingsView()

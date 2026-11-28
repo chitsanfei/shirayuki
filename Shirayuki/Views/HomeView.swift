@@ -43,7 +43,8 @@ struct HomeView: View {
                         homeViewModel: viewModel,
                         onSearch: { showsSearch = true },
                         onShowMemory: { showsMemory = true },
-                        onModeSelected: { _ in isCategoriesActive = false }
+                        onModeSelected: { _ in isCategoriesActive = false },
+                        onStepMode: stepHomeMode
                     )
                 } else if viewModel.selectedMode == .recommended {
                     HomeRecommendedFeedView(
@@ -54,7 +55,8 @@ struct HomeView: View {
                         onShowCategories: { isCategoriesActive = true },
                         onShowMemory: { showsMemory = true },
                         isCategoriesActive: false,
-                        onModeSelected: { _ in isCategoriesActive = false }
+                        onModeSelected: { _ in isCategoriesActive = false },
+                        onStepMode: stepHomeMode
                     )
                 } else {
                     HomeLegacyGridView(
@@ -64,7 +66,8 @@ struct HomeView: View {
                         onShowCategories: { isCategoriesActive = true },
                         onShowMemory: { showsMemory = true },
                         isCategoriesActive: false,
-                        onModeSelected: { _ in isCategoriesActive = false }
+                        onModeSelected: { _ in isCategoriesActive = false },
+                        onStepMode: stepHomeMode
                     )
                 }
             }
@@ -274,6 +277,26 @@ struct HomeView: View {
     }
 
     // MARK: - Routing & Agent content
+
+    private func stepHomeMode(_ direction: Int) {
+        let modes = HomeDisplayMode.allCases
+        if isCategoriesActive {
+            isCategoriesActive = false
+            let target: HomeDisplayMode = direction < 0 ? .recommended : .latest
+            #if os(iOS)
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            #endif
+            Task { await viewModel.selectMode(target) }
+            return
+        }
+        guard let index = modes.firstIndex(of: viewModel.selectedMode) else { return }
+        let nextIndex = min(max(index + direction, 0), modes.count - 1)
+        guard nextIndex != index else { return }
+        #if os(iOS)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        #endif
+        Task { await viewModel.selectMode(modes[nextIndex]) }
+    }
 
     private func openDetail(_ comic: ComicSummary) {
         preferences.record(.open, comic: comic)

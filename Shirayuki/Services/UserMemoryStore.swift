@@ -20,11 +20,24 @@ final class UserMemoryStore: ObservableObject {
 
     private static let profileKey = "memory.profile.v1"
     private static let strengthKey = "memory.recommendation.strength.v1"
+    private static let autoRefreshKey = "memory.autoRefresh.enabled.v1"
+    private static let lastGeneratedKey = "memory.lastGeneratedAt.v1"
+    private static let lastAttemptKey = "memory.autoRefresh.lastAttempt.v1"
     static let defaultStrength: Double = 0.7
+    static let autoRefreshInterval: TimeInterval = 24 * 60 * 60
+    static let autoRefreshRetryInterval: TimeInterval = 60 * 60
 
     @Published private(set) var profile: StoredMemoryProfile?
     @Published private(set) var isGenerating = false
     @Published private(set) var lastErrorCode: String?
+    @Published private(set) var lastGeneratedAt: Date?
+    private var lastAutoAttemptAt: Date?
+    @Published var autoRefreshEnabled: Bool {
+        didSet {
+            guard autoRefreshEnabled != oldValue else { return }
+            defaults.set(autoRefreshEnabled, forKey: Self.autoRefreshKey)
+        }
+    }
 
     @Published var recommendationStrength: Double {
         didSet {
@@ -53,6 +66,9 @@ final class UserMemoryStore: ObservableObject {
         } else {
             self.recommendationStrength = min(max(defaults.double(forKey: Self.strengthKey), 0), 1)
         }
+        self.autoRefreshEnabled = defaults.bool(forKey: Self.autoRefreshKey)
+        self.lastGeneratedAt = defaults.object(forKey: Self.lastGeneratedKey) as? Date
+        self.lastAutoAttemptAt = defaults.object(forKey: Self.lastAttemptKey) as? Date
     }
 
     // MARK: - Derived values
@@ -199,6 +215,10 @@ final class UserMemoryStore: ObservableObject {
             }
             profile = decoded
             persist(decoded)
+            lastGeneratedAt = Date()
+            if let lastGeneratedAt {
+                defaults.set(lastGeneratedAt, forKey: Self.lastGeneratedKey)
+            }
         } catch let error as OpenAITransportError {
             lastErrorCode = error.code == .configurationRequired
                 ? "configuration_required"
@@ -206,6 +226,40 @@ final class UserMemoryStore: ObservableObject {
         } catch {
             lastErrorCode = "generation_failed"
         }
+    }
+
+    /// Runs the LLM summary at most once per day when the user has opted in.
+    /// Used at launch and whenever the app returns to the foreground.
+    func autoRefreshIfNeeded(
+        behaviorDigest: String,
+        languageName: String,
+        llmSettings: LLMSettingsStore
+    ) async {
+        guard autoRefreshEnabled, !isGenerating else { return }
+        guard llmSettings.configuration != nil, llmSettings.hasAPIKey else { return }
+        guard FeedPreferenceStore.shared.hasSignals else { return }
+        let now = Date()
+        if let lastGeneratedAt,
+           now.timeIntervalSince(lastGeneratedAt) < Self.autoRefreshInterval {
+            return
+        }
+        if let lastAutoAttemptAt,
+           now.timeIntervalSince(lastAutoAttemptAt) < Self.autoRefreshRetryInterval {
+            return
+        }
+        lastAutoAttemptAt = now
+        defaults.set(now, forKey: Self.lastAttemptKey)
+        await generate(
+            behaviorDigest: behaviorDigest,
+            languageName: languageName,
+            llmSettings: llmSettings
+        )
+    }
+
+    var nextAutoRefreshDate: Date? {
+        guard autoRefreshEnabled else { return nil }
+        guard let lastGeneratedAt else { return Date() }
+        return lastGeneratedAt.addingTimeInterval(Self.autoRefreshInterval)
     }
 
     // MARK: - Parsing

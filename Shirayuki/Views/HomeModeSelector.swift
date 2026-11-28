@@ -182,3 +182,19 @@ struct HomeHeaderBlock: View {
         }
     }
 }
+
+extension View {
+    /// Horizontal swipe used by the home content to step the top mode rail.
+    /// Vertical scrolling and taps keep working because it is simultaneous.
+    func homeModeSwipe(onStep: @escaping (Int) -> Void) -> some View {
+        simultaneousGesture(
+            DragGesture(minimumDistance: 24)
+                .onEnded { value in
+                    let dx = value.translation.width
+                    let dy = value.translation.height
+                    guard abs(dx) > 50, abs(dx) > abs(dy) * 1.5 else { return }
+                    onStep(dx < 0 ? 1 : -1)
+                }
+        )
+    }
+}

@@ -16,6 +16,7 @@ struct HomeLegacyGridView: View {
     let onShowMemory: () -> Void
     var isCategoriesActive: Bool = false
     var onModeSelected: ((HomeDisplayMode) -> Void)? = nil
+    var onStepMode: ((Int) -> Void)? = nil
 
     var body: some View {
         VStack(spacing: 0) {
@@ -38,6 +39,9 @@ struct HomeLegacyGridView: View {
             .scrollIndicators(.hidden)
             .refreshable {
                 await viewModel.refresh()
+            }
+            .homeModeSwipe { direction in
+                onStepMode?(direction)
             }
         }
         .background { AppGlassBackdrop() }

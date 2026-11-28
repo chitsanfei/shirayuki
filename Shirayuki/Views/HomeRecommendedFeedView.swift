@@ -26,6 +26,7 @@ struct HomeRecommendedFeedView: View {
     let onShowMemory: () -> Void
     var isCategoriesActive: Bool = false
     var onModeSelected: ((HomeDisplayMode) -> Void)? = nil
+    var onStepMode: ((Int) -> Void)? = nil
 
     @State private var currentComicID: String?
     @State private var commentsComicID: String?
@@ -145,6 +146,9 @@ struct HomeRecommendedFeedView: View {
         .scrollIndicators(.hidden)
         .contentMargins(.vertical, 0, for: .scrollContent)
         .ignoresSafeArea()
+        .homeModeSwipe { direction in
+            onStepMode?(direction)
+        }
         .onAppear {
             ensureCurrentComic(ids: visibleComics.map(\.id))
         }

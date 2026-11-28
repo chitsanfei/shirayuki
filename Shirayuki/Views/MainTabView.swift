@@ -6,6 +6,7 @@ struct MainTabView: View {
     @EnvironmentObject private var navigation: AppNavigationCoordinator
     @EnvironmentObject private var appearance: AppAppearanceStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @State private var selectedTab: AppTab = .home
     @State private var isKeyboardVisible = false
 
@@ -37,8 +38,18 @@ struct MainTabView: View {
                 navigation.setRootContext(.tab(tab.rawValue))
             }
         }
-        .onChange(of: appState.startupState) { _, _ in
+        .onChange(of: appState.startupState) { _, state in
             navigation.setRootContext(rootContext)
+            if case .readyAuthenticated = state {
+                Task { await autoRefreshMemoryIfNeeded() }
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active else { return }
+            Task { await autoRefreshMemoryIfNeeded() }
+        }
+        .task {
+            await autoRefreshMemoryIfNeeded()
         }
         .onChange(of: navigation.requestedTab) { _, _ in
             consumeRequestedTab()
@@ -183,6 +194,18 @@ struct MainTabView: View {
         case .readyUnauthenticated: return .login
         case .readyAuthenticated: return .tab(selectedTab.rawValue)
         }
+    }
+
+    private func autoRefreshMemoryIfNeeded() async {
+        guard isAuthenticated else { return }
+        let memory = UserMemoryStore.shared
+        guard memory.autoRefreshEnabled else { return }
+        let language = AppLocalization.shared.language.promptName
+        await memory.autoRefreshIfNeeded(
+            behaviorDigest: FeedPreferenceStore.shared.behaviorDigest(languageName: language),
+            languageName: language,
+            llmSettings: LLMSettingsStore.shared
+        )
     }
 
     private func consumeRequestedTab() {

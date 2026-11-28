@@ -12,6 +12,7 @@ struct HomeCategoriesView: View {
     let onSearch: () -> Void
     let onShowMemory: () -> Void
     var onModeSelected: ((HomeDisplayMode) -> Void)? = nil
+    var onStepMode: ((Int) -> Void)? = nil
 
     private let columns = [
         GridItem(.adaptive(minimum: 108, maximum: 150), spacing: 12)
@@ -44,6 +45,9 @@ struct HomeCategoriesView: View {
             .scrollIndicators(.hidden)
             .refreshable {
                 await viewModel.loadCategories()
+            }
+            .homeModeSwipe { direction in
+                onStepMode?(direction)
             }
         }
         .background { AppGlassBackdrop() }
