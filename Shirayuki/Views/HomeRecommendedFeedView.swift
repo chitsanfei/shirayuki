@@ -59,43 +59,11 @@ struct HomeRecommendedFeedView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            topChrome
-                .frame(maxWidth: AppLayoutMetrics.contentMaxWidth)
-                .frame(maxWidth: .infinity)
-                .padding(.bottom, 8)
-                .background { AppTabBackground() }
-
-            GeometryReader { geometry in
-                let pageWidth = geometry.size.width
-                let pageHeight = geometry.size.height
-
-                ZStack {
-                    AppTabBackground()
-
-                    if visibleComics.isEmpty {
-                        feedStateView
-                    } else {
-                        pager(pageWidth: pageWidth, pageHeight: pageHeight)
-                    }
-
-                    autoPreviewLayer
-                        .frame(width: pageWidth, height: pageHeight)
-                        .clipped()
-
-                    if !visibleComics.isEmpty {
-                        bottomChrome
-                            .frame(maxWidth: AppLayoutMetrics.contentMaxWidth)
-                            .frame(
-                                maxWidth: .infinity,
-                                maxHeight: .infinity,
-                                alignment: .bottom
-                            )
-                    }
-                }
-                .frame(width: geometry.size.width, height: geometry.size.height)
-                .animation(.easeInOut(duration: 0.25), value: autoPreview.hasImages)
-                .animation(.easeInOut(duration: 0.25), value: autoPreview.currentIndex)
+        Group {
+            if usesStackedHeader {
+                stackedLayout
+            } else {
+                overlayLayout
             }
         }
         .background { AppTabBackground() }
@@ -158,7 +126,7 @@ struct HomeRecommendedFeedView: View {
     }
 
     @ViewBuilder
-    private var autoPreviewLayer: some View {
+    private func autoPreviewLayer(topInset: CGFloat) -> some View {
         if autoPreviewSettings.isEnabled,
            let activeComic,
            autoPreview.comicID == activeComic.id {
@@ -168,13 +136,14 @@ struct HomeRecommendedFeedView: View {
                     image: autoPreview.images[autoPreview.currentIndex],
                     index: autoPreview.currentIndex,
                     total: autoPreview.images.count,
-                    imageQuality: autoPreviewSettings.quality
+                    imageQuality: autoPreviewSettings.quality,
+                    topInset: topInset
                 )
                 .id("\(activeComic.id)-\(autoPreview.currentIndex)")
                 .transition(.opacity)
             } else if autoPreview.isLoading {
                 FeedAutoPreviewLoadingBadge()
-                    .padding(.top, 14)
+                    .padding(.top, topInset + (isCompactHeight ? 82 : 124))
                     .frame(maxHeight: .infinity, alignment: .top)
                     .transition(.opacity)
             }
@@ -216,10 +185,73 @@ struct HomeRecommendedFeedView: View {
 
     // MARK: - Chrome
 
-    private var topChrome: some View {
+    /// iPad and Mac render the native tab bar at the top; a stacked header
+    /// keeps it in the safe area. iPhone keeps the immersive overlay.
+    private var usesStackedHeader: Bool {
+        #if os(iOS)
+        UIDevice.current.userInterfaceIdiom != .phone
+        #else
+        true
+        #endif
+    }
+
+    private var overlayLayout: some View {
+        GeometryReader { geometry in
+            ZStack {
+                feedContent(
+                    width: geometry.size.width,
+                    height: geometry.size.height
+                )
+
+                topChrome(style: visibleComics.isEmpty ? .standard : .immersive)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            }
+            .frame(width: geometry.size.width, height: geometry.size.height)
+        }
+    }
+
+    private var stackedLayout: some View {
+        GeometryReader { geometry in
+            feedContent(
+                width: geometry.size.width,
+                height: geometry.size.height
+            )
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            topChrome(style: .standard)
+                .padding(.bottom, 8)
+                .frame(maxWidth: .infinity)
+                .background { AppTabBackground() }
+        }
+    }
+
+    private func feedContent(width: CGFloat, height: CGFloat) -> some View {
+        ZStack {
+            if visibleComics.isEmpty {
+                feedStateView
+            } else {
+                pager(pageWidth: width, pageHeight: height)
+            }
+
+            autoPreviewLayer(topInset: 0)
+                .frame(width: width, height: height)
+                .clipped()
+
+            if !visibleComics.isEmpty {
+                bottomChrome
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            }
+        }
+        .frame(width: width, height: height)
+        .background { AppTabBackground() }
+        .animation(.easeInOut(duration: 0.25), value: autoPreview.hasImages)
+        .animation(.easeInOut(duration: 0.25), value: autoPreview.currentIndex)
+    }
+
+    private func topChrome(style: HomeModeSelector.Style) -> some View {
         HomeHeaderBlock(
             viewModel: viewModel,
-            style: .standard,
+            style: style,
             isCategoriesActive: isCategoriesActive,
             onSearch: onSearch,
             onShowCategories: onShowCategories,
@@ -346,15 +378,13 @@ struct HomeRecommendedFeedView: View {
             }
             .foregroundStyle(.white)
             .padding(.horizontal, 18)
-            .padding(.bottom, max(tabBarReserved, GlassTabBarMetrics.reservedHeight) + 4)
+            .padding(.bottom, tabBarReserved + 4)
             .shadow(color: .black.opacity(0.35), radius: 12, y: 3)
         }
     }
 
     private var feedStateView: some View {
         ZStack {
-            AppTabBackground()
-
             VStack(spacing: 14) {
                 if viewModel.isLoading {
                     ProgressView()
@@ -405,6 +435,7 @@ struct HomeRecommendedFeedView: View {
             )
             .padding(.horizontal, 34)
         }
+        .background { AppTabBackground() }
     }
 
     // MARK: - Small controls
@@ -599,8 +630,8 @@ struct HomeRecommendedFeedView: View {
 
 // MARK: - Artwork
 
-/// Full-bleed cover with cinematic gradients. On wide screens the cover floats
-/// as a portrait card over a blurred backdrop instead of being cropped.
+/// Full-bleed cover with cinematic gradients. The cover always fills its page
+/// so iPhone, iPad, and Mac windows never show letterboxing.
 struct FeedArtworkView: View {
     let comic: ComicSummary
 
@@ -609,24 +640,6 @@ struct FeedArtworkView: View {
             ZStack {
                 if comic.thumb.url.isEmpty {
                     fallbackCover
-                } else if geometry.size.width > geometry.size.height * 1.05 {
-                    ComicCoverImage(url: comic.thumb.url)
-                        .frame(width: geometry.size.width, height: geometry.size.height)
-                        .blur(radius: 26)
-                        .opacity(0.55)
-                        .clipped()
-
-                    ComicCoverImage(url: comic.thumb.url)
-                        .frame(
-                            width: geometry.size.height * 0.62,
-                            height: geometry.size.height * 0.84
-                        )
-                        .clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 30, style: .continuous)
-                                .stroke(Color.white.opacity(0.16), lineWidth: 0.8)
-                        }
-                        .shadow(color: .black.opacity(0.45), radius: 30, y: 18)
                 } else {
                     ComicCoverImage(url: comic.thumb.url)
                         .frame(width: geometry.size.width, height: geometry.size.height)

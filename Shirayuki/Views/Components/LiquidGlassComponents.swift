@@ -1,10 +1,5 @@
 import SwiftUI
 
-/// Shared layout metrics for content that should stay readable on iPad.
-enum AppLayoutMetrics {
-    static let contentMaxWidth: CGFloat = 760
-}
-
 extension Color {
     /// Brand mint used by the tab icons, Agent surfaces, and primary home actions.
     static let almaMint = Color(red: 0.18, green: 0.62, blue: 0.47)

@@ -7,6 +7,7 @@ struct FeedAutoPreviewPage: View {
     let index: Int
     let total: Int
     let imageQuality: AppImageQuality
+    var topInset: CGFloat = 0
     @ObservedObject private var localization = AppLocalization.shared
     @Environment(\.colorScheme) private var colorScheme
     #if os(iOS)
@@ -26,14 +27,19 @@ struct FeedAutoPreviewPage: View {
             ZStack {
                 colorScheme == .dark ? Color.black : Color.white
 
-                ComicAsyncImage(
-                    url: image.url,
-                    maximumPixelDimension: imageQuality.previewMaximumPixelDimension,
-                    qualityOverride: imageQuality
-                )
-                .aspectRatio(contentMode: .fill)
-                .frame(width: geometry.size.width, height: geometry.size.height)
-                .clipped()
+                Rectangle()
+                    .fill(Color.clear)
+                    .overlay {
+                        ComicAsyncImage(
+                            url: image.url,
+                            maximumPixelDimension: imageQuality.previewMaximumPixelDimension,
+                            qualityOverride: imageQuality
+                        )
+                        .scaledToFill()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    .frame(width: geometry.size.width, height: geometry.size.height)
+                    .clipped()
 
                 LinearGradient(
                     colors: [
@@ -84,7 +90,7 @@ struct FeedAutoPreviewPage: View {
                         )
                         Spacer()
                     }
-                    .padding(.top, isCompactHeight ? 8 : 14)
+                    .padding(.top, topInset + (isCompactHeight ? 80 : 122))
                     Spacer()
                 }
             }
