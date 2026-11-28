@@ -26,6 +26,13 @@ final class AppState: ObservableObject {
     
     private init() {
         #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains(ScreenshotMockMode.uiTestUnauthenticatedArgument) {
+            self.token = ""
+            self.isLoggedIn = false
+            self.isRestoringSession = false
+            self.startupState = .readyUnauthenticated
+            return
+        }
         if ProcessInfo.processInfo.arguments.contains("--ui-test-home-layout") {
             self.token = "ui-test-token"
             self.isLoggedIn = true

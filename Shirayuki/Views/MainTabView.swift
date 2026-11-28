@@ -4,68 +4,75 @@ import SwiftUI
 struct MainTabView: View {
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var navigation: AppNavigationCoordinator
+    @EnvironmentObject private var agentUIState: AgentUIState
     @EnvironmentObject private var appearance: AppAppearanceStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @State private var selectedTab: AppTab = .home
     @State private var isKeyboardVisible = false
+    @State private var isContextSuppressingAgent = false
 
     var body: some View {
-        Group {
-            if usesNativeTabs {
-                nativeShell
-            } else {
-                legacyShell
+        shellContent
+            .animation(
+                appearance.motionProfile(systemReduceMotion: reduceMotion).agentAnimation,
+                value: appState.startupState
+            )
+            .animation(.easeOut(duration: 0.20), value: isKeyboardVisible)
+            .animation(.easeOut(duration: 0.22), value: showsTabBar)
+            .observeKeyboardVisibility($isKeyboardVisible)
+            .onAppear {
+                navigation.setRootContext(rootContext)
+                if case .tab(let tab) = rootContext {
+                    navigation.setSelectedTab(tab)
+                }
+                consumeRequestedTab()
+                syncFloatingAgentAllowlist()
             }
-        }
-        .animation(
-            appearance.motionProfile(systemReduceMotion: reduceMotion).agentAnimation,
-            value: appState.startupState
-        )
-        .animation(.easeOut(duration: 0.20), value: isKeyboardVisible)
-        .animation(.easeOut(duration: 0.22), value: showsTabBar)
-        .observeKeyboardVisibility($isKeyboardVisible)
-        .onAppear {
-            navigation.setRootContext(rootContext)
-            if case .tab(let tab) = rootContext {
-                navigation.setSelectedTab(tab)
+            .onChange(of: selectedTab) { _, tab in
+                navigation.setSelectedTab(tab.rawValue)
+                if case .readyAuthenticated = appState.startupState {
+                    navigation.setRootContext(.tab(tab.rawValue))
+                }
             }
-            consumeRequestedTab()
-        }
-        .onChange(of: selectedTab) { _, tab in
-            navigation.setSelectedTab(tab.rawValue)
-            if case .readyAuthenticated = appState.startupState {
-                navigation.setRootContext(.tab(tab.rawValue))
+            .onChange(of: appState.startupState) { _, state in
+                navigation.setRootContext(rootContext)
+                if case .readyAuthenticated = state {
+                    Task { await autoRefreshMemoryIfNeeded() }
+                }
+                syncFloatingAgentAllowlist()
             }
-        }
-        .onChange(of: appState.startupState) { _, state in
-            navigation.setRootContext(rootContext)
-            if case .readyAuthenticated = state {
+            .onChange(of: shouldAllowFloatingAgent) { _, _ in
+                syncFloatingAgentAllowlist()
+            }
+            .onDisappear {
+                if isContextSuppressingAgent {
+                    isContextSuppressingAgent = false
+                    agentUIState.restore()
+                }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                guard phase == .active else { return }
                 Task { await autoRefreshMemoryIfNeeded() }
             }
-        }
-        .onChange(of: scenePhase) { _, phase in
-            guard phase == .active else { return }
-            Task { await autoRefreshMemoryIfNeeded() }
-        }
-        .task {
-            await autoRefreshMemoryIfNeeded()
-        }
-        .onChange(of: navigation.requestedTab) { _, _ in
-            consumeRequestedTab()
-        }
-        .onChange(of: navigation.pendingComicID) { _, comicID in
-            guard comicID != nil else { return }
-            if selectedTab == .profile {
-                selectedTab = .home
+            .task {
+                await autoRefreshMemoryIfNeeded()
             }
-        }
-        .onChange(of: navigation.pendingReaderRequest) { _, request in
-            guard request != nil else { return }
-            if selectedTab == .profile {
-                selectedTab = .home
+            .onChange(of: navigation.requestedTab) { _, _ in
+                consumeRequestedTab()
             }
-        }
+            .onChange(of: navigation.pendingComicID) { _, comicID in
+                guard comicID != nil else { return }
+                if selectedTab == .profile {
+                    selectedTab = .home
+                }
+            }
+            .onChange(of: navigation.pendingReaderRequest) { _, request in
+                guard request != nil else { return }
+                if selectedTab == .profile {
+                    selectedTab = .home
+                }
+            }
     }
 
     private var usesNativeTabs: Bool {
@@ -77,29 +84,6 @@ struct MainTabView: View {
         return false
     }
 
-    private var nativeShell: some View {
-        // Native TabView owns its safe area; do not reserve a second tab bar.
-        shellContent
-            .environment(\.glassTabBarReservedHeight, 0)
-    }
-
-    private var legacyShell: some View {
-        ZStack(alignment: .bottom) {
-            shellContent
-                .environment(
-                    \.glassTabBarReservedHeight,
-                    showsTabBar ? GlassTabBarMetrics.reservedHeight : 0
-                )
-
-            if showsTabBar {
-                GlassTabBar(selection: $selectedTab)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                    .zIndex(2)
-                    .ignoresSafeArea(.keyboard, edges: .bottom)
-            }
-        }
-    }
-
     @ViewBuilder
     private var shellContent: some View {
         switch appState.startupState {
@@ -107,8 +91,10 @@ struct MainTabView: View {
             StartupStatusView(phase: phase)
                 .transition(appearance.motionProfile(systemReduceMotion: reduceMotion).sessionTransition)
         case .readyAuthenticated:
-            authenticatedRoot
-                .transition(appearance.motionProfile(systemReduceMotion: reduceMotion).sessionTransition)
+            AgentOverlayHost(context: .tab(selectedTab.rawValue), isRoot: true) {
+                authenticatedShell
+            }
+            .transition(appearance.motionProfile(systemReduceMotion: reduceMotion).sessionTransition)
         case .readyUnauthenticated:
             LoginView()
                 .transition(appearance.motionProfile(systemReduceMotion: reduceMotion).sessionTransition)
@@ -119,6 +105,30 @@ struct MainTabView: View {
                 login: appState.logout
             )
             .transition(appearance.motionProfile(systemReduceMotion: reduceMotion).sessionTransition)
+        }
+    }
+
+    @ViewBuilder
+    private var authenticatedShell: some View {
+        if usesNativeTabs {
+            // Native TabView owns its safe area; do not reserve a second tab bar.
+            authenticatedRoot
+                .environment(\.glassTabBarReservedHeight, 0)
+        } else {
+            ZStack(alignment: .bottom) {
+                authenticatedRoot
+                    .environment(
+                        \.glassTabBarReservedHeight,
+                        showsTabBar ? GlassTabBarMetrics.reservedHeight : 0
+                    )
+
+                if showsTabBar {
+                    GlassTabBar(selection: $selectedTab)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .zIndex(2)
+                        .ignoresSafeArea(.keyboard, edges: .bottom)
+                }
+            }
         }
     }
 
@@ -187,8 +197,26 @@ struct MainTabView: View {
     /// The floating fallback bar belongs to the three root tabs only.
     private var showsTabBar: Bool {
         guard isAuthenticated, !isKeyboardVisible else { return false }
+        if navigation.currentContext.isHomeTabSurface {
+            return true
+        }
         guard case .tab(let rawValue) = navigation.currentContext else { return false }
         return AppTab(rawValue: rawValue) != nil
+    }
+
+    private var shouldAllowFloatingAgent: Bool {
+        isAuthenticated && navigation.currentContext.allowsFloatingAgent
+    }
+
+    private func syncFloatingAgentAllowlist() {
+        let shouldSuppress = !shouldAllowFloatingAgent
+        if shouldSuppress && !isContextSuppressingAgent {
+            isContextSuppressingAgent = true
+            agentUIState.suppress()
+        } else if !shouldSuppress && isContextSuppressingAgent {
+            isContextSuppressingAgent = false
+            agentUIState.restore()
+        }
     }
 
     private var rootContext: AgentPageContext {
@@ -291,6 +319,7 @@ struct AgentUITestSurfaceHost: View {
         case downloadOptions
         case offlineDownload
         case comicActions
+        case settings
 
         var id: String { rawValue }
     }
@@ -351,6 +380,11 @@ struct AgentUITestSurfaceHost: View {
                         isReaderPresented = true
                     }
                     .accessibilityIdentifier("readerFixtureButton")
+
+                    Button("Settings") {
+                        presentedSurface = .settings
+                    }
+                    .accessibilityIdentifier("settingsFixtureButton")
                 }
                 .padding(24)
             }
@@ -379,6 +413,8 @@ struct AgentUITestSurfaceHost: View {
                         )
                 case .comicActions:
                     ComicActionUITestSurface()
+                case .settings:
+                    SettingsSheet()
                 }
             }
             #if os(iOS)

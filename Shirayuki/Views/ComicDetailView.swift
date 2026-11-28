@@ -108,6 +108,12 @@ struct ComicDetailView: View {
             ) { quality, selectedChapters in
                 viewModel.startDownload(quality: quality, chapters: selectedChapters)
             }
+            .agentSurfaceHost(
+                context: .nonSettingsSheet(
+                    parent: .detail(comicID: comicId),
+                    kind: "downloadOptions"
+                )
+            )
         }
         .task(id: comicId) {
             await viewModel.loadDetail()
@@ -122,7 +128,7 @@ struct ComicDetailView: View {
             consumeAgentReaderRoute()
             publishAgentPageContent()
         }
-        .agentSurfaceHost(context: .detail(comicID: comicId))
+        .agentPageContext(.detail(comicID: comicId))
         .onChange(of: navigation.pendingComicID) { _, _ in
             guard navigation.currentContext == .detail(comicID: comicId),
                   let nextComicID = navigation.consumePendingComic() else { return }
@@ -264,6 +270,8 @@ struct ComicDetailView: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 16)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("comicDetailHeader")
     }
     
     private func quickStatsSection(comic: ComicDetail) -> some View {

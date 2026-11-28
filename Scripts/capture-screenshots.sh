@@ -224,6 +224,11 @@ xcodebuild \
   -derivedDataPath "$DERIVED_DATA" \
   -resultBundlePath "$RESULT_BUNDLE" \
   -only-testing:ShirayukiUITests/ScreenshotCaptureUITests/testCaptureShowcaseScreenshots \
+  -parallel-testing-enabled NO \
+  -quiet \
+  COMPILER_INDEX_STORE_ENABLE=NO \
+  ENABLE_PREVIEWS=NO \
+  DEBUG_INFORMATION_FORMAT=dwarf \
   CODE_SIGNING_ALLOWED=NO \
   CODE_SIGNING_REQUIRED=NO \
   CODE_SIGN_IDENTITY="" \

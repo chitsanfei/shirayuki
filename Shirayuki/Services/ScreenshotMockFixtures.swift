@@ -13,14 +13,22 @@ import AppKit
 /// arguments or environment variables.
 nonisolated enum ScreenshotMockMode {
     static let launchArgument = "--screenshot-mock"
+    static let uiTestMockSessionArgument = "-uitest-mock-session"
+    static let uiTestUnauthenticatedArgument = "-uitest-unauthenticated"
+    static let uiTestResetAgentPositionArgument = "-uitest-reset-agent-position"
     static let environmentKey = "SHIRAYUKI_SCREENSHOT_MOCK"
     static let themeEnvironmentKey = "SHIRAYUKI_SCREENSHOT_THEME"
     static let languageEnvironmentKey = "SHIRAYUKI_SCREENSHOT_LANGUAGE"
 
-    static var isEnabled: Bool {
+    static var isShowcaseCapture: Bool {
         let info = ProcessInfo.processInfo
         return info.arguments.contains(launchArgument)
             || info.environment[environmentKey] == "1"
+    }
+
+    static var isEnabled: Bool {
+        isShowcaseCapture
+            || ProcessInfo.processInfo.arguments.contains(uiTestMockSessionArgument)
     }
 
     static var preferredTheme: AppThemeMode {

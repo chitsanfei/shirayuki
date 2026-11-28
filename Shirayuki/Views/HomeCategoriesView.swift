@@ -34,7 +34,7 @@ struct HomeCategoriesView: View {
         .homeModeSwipe { direction in
             onStepMode?(direction)
         }
-        .almaTopBar {
+        .safeAreaInset(edge: .top, spacing: 0) {
             HomeHeaderBlock(
                 viewModel: homeViewModel,
                 style: .standard,
@@ -45,8 +45,12 @@ struct HomeCategoriesView: View {
                 onModeSelected: onModeSelected
             )
             .padding(.bottom, 8)
+            .background {
+                AppTabBackground().opacity(0.94)
+            }
         }
         .background { AppTabBackground() }
+        .agentPageContext(.tab("categories"))
         .task {
             guard viewModel.categories.isEmpty else { return }
             await viewModel.loadCategories()

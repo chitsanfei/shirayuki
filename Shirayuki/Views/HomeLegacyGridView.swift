@@ -31,7 +31,7 @@ struct HomeLegacyGridView: View {
         .homeModeSwipe { direction in
             onStepMode?(direction)
         }
-        .almaTopBar {
+        .safeAreaInset(edge: .top, spacing: 0) {
             HomeHeaderBlock(
                 viewModel: viewModel,
                 style: .standard,
@@ -42,9 +42,12 @@ struct HomeLegacyGridView: View {
                 onModeSelected: onModeSelected
             )
             .padding(.bottom, 8)
+            .background {
+                AppTabBackground().opacity(0.94)
+            }
         }
         .background { AppTabBackground() }
-        .agentSurfaceHost(context: .tab(AppTab.home.rawValue))
+        .agentPageContext(.tab("home.grid:\(viewModel.selectedMode.rawValue)"))
     }
 
     private var comicsSection: some View {
@@ -55,6 +58,7 @@ struct HomeLegacyGridView: View {
                 Text(viewModel.navigationTitle)
                     .font(.system(size: 28, weight: .bold, design: .rounded))
                     .accessibilityIdentifier("homeGridSectionTitle")
+                    .accessibilityValue(viewModel.selectedMode.rawValue)
                 Spacer()
                 if viewModel.isLoading, !visibleComics.isEmpty {
                     ProgressView()

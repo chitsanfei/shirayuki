@@ -82,6 +82,12 @@ struct HomeView: View {
         }
         .sheet(isPresented: $showsSearch) {
             SearchView(showsCloseButton: true)
+                .agentSurfaceHost(
+                    context: .nonSettingsSheet(
+                        parent: .tab(AppTab.home.rawValue),
+                        kind: "search"
+                    )
+                )
         }
         .sheet(isPresented: $showsMemory) {
             NavigationStack {
@@ -94,6 +100,12 @@ struct HomeView: View {
                         }
                     }
             }
+            .agentSurfaceHost(
+                context: .nonSettingsSheet(
+                    parent: .tab(AppTab.home.rawValue),
+                    kind: "memory"
+                )
+            )
         }
         .glassToast(
             message: toastMessage,
@@ -117,7 +129,7 @@ struct HomeView: View {
             routePendingReader()
         }
         .onChange(of: navigation.currentContext) { _, context in
-            if context == .tab(AppTab.home.rawValue) {
+            if context.isHomeTabSurface {
                 routePendingReader()
                 consumeAgentComicRoute()
             }
@@ -294,13 +306,13 @@ struct HomeView: View {
     }
 
     private func routePendingReader() {
-        guard navigation.currentContext == .tab(AppTab.home.rawValue) else { return }
+        guard navigation.currentContext.isHomeTabSurface else { return }
         guard let request = navigation.pendingReaderRequest else { return }
         selectedComicId = request.comicID
     }
 
     private func consumeAgentComicRoute() {
-        guard navigation.currentContext == .tab(AppTab.home.rawValue),
+        guard navigation.currentContext.isHomeTabSurface,
               let comicID = navigation.consumePendingComic() else { return }
         if let comic = viewModel.comics.first(where: { $0.id == comicID }) {
             preferences.record(.open, comic: comic)

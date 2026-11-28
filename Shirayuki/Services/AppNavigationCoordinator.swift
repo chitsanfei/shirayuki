@@ -168,3 +168,39 @@ nonisolated struct AgentReaderRequest: Equatable, Sendable {
     let chapterID: String?
     let pageIndex: Int?
 }
+
+extension AgentPageContext {
+    nonisolated var isHomeTabSurface: Bool {
+        switch self {
+        case .tab(let rawValue):
+            return rawValue == AppTab.home.rawValue
+                || rawValue == "categories"
+                || rawValue.hasPrefix("home.grid:")
+        default:
+            return false
+        }
+    }
+
+    nonisolated var allowsFloatingAgent: Bool {
+        switch self {
+        case .detail, .reader:
+            return true
+        case .tab(let rawValue):
+            if rawValue == "categories"
+                || rawValue.hasPrefix("home.grid:")
+                || rawValue.hasPrefix("browser:") {
+                return true
+            }
+            #if DEBUG
+            if rawValue == "ui-test" {
+                return true
+            }
+            #endif
+            return false
+        case .nonSettingsSheet(_, let kind):
+            return kind != "readerLaunch"
+        case .startup, .failed, .login, .offlineLibrary:
+            return false
+        }
+    }
+}

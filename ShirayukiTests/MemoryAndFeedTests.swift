@@ -8,6 +8,7 @@ import UIKit
 
 /// Covers the memory profile parser, the three-tab shell, and the chat routing
 /// additions introduced by the v0.1.0 refactor.
+@MainActor
 final class MemoryAndFeedTests: XCTestCase {
     func testMemoryProfileParsesFencedJSONAndSanitizesTags() {
         let text = """
@@ -100,13 +101,13 @@ final class MemoryAndFeedTests: XCTestCase {
         XCTAssertEqual(AppTab.allCases.map(\.rawValue), ["home", "chat", "profile"])
     }
 
-    @MainActor
     func testHomeStartsWithRecommendedThenLatest() {
         XCTAssertEqual(
             HomeDisplayMode.allCases,
             [.recommended, .latest, .daily, .weekly, .monthly]
         )
-        XCTAssertEqual(HomeViewModel().selectedMode, .recommended)
+        let viewModel = HomeViewModel()
+        XCTAssertEqual(viewModel.selectedMode, .recommended)
         XCTAssertEqual(HomeDisplayMode.recommended.rawValue, "recommended")
         XCTAssertEqual(HomeDisplayMode.latest.rawValue, "latest")
     }
@@ -283,5 +284,35 @@ final class MemoryAndFeedTests: XCTestCase {
             let centerAlpha = rgba[((height / 2) * width + (width / 2)) * 4 + 3]
             XCTAssertGreaterThan(centerAlpha, 200, "\(setName) center artwork should be opaque")
         }
+    }
+
+    func testFloatingAgentContextAllowlistMatchesProductSpec() {
+        for mode in [HomeDisplayMode.latest, .daily, .weekly, .monthly] {
+            XCTAssertTrue(
+                AgentPageContext.tab("home.grid:\(mode.rawValue)").allowsFloatingAgent,
+                "Expected floating agent on home grid mode \(mode.rawValue)"
+            )
+        }
+        XCTAssertTrue(AgentPageContext.tab("categories").allowsFloatingAgent)
+        XCTAssertTrue(AgentPageContext.tab("browser:cat-1").allowsFloatingAgent)
+        XCTAssertTrue(AgentPageContext.detail(comicID: "comic-1").allowsFloatingAgent)
+        XCTAssertTrue(
+            AgentPageContext.reader(comicID: "comic-1", chapterID: "ch-1", pageIndex: 0)
+                .allowsFloatingAgent
+        )
+
+        XCTAssertFalse(AgentPageContext.tab(AppTab.home.rawValue).allowsFloatingAgent)
+        XCTAssertFalse(AgentPageContext.tab(AppTab.chat.rawValue).allowsFloatingAgent)
+        XCTAssertFalse(AgentPageContext.tab(AppTab.profile.rawValue).allowsFloatingAgent)
+        XCTAssertFalse(AgentPageContext.login.allowsFloatingAgent)
+        XCTAssertFalse(AgentPageContext.failed.allowsFloatingAgent)
+        XCTAssertFalse(AgentPageContext.startup(.preparing).allowsFloatingAgent)
+        XCTAssertFalse(AgentPageContext.offlineLibrary.allowsFloatingAgent)
+        XCTAssertFalse(
+            AgentPageContext.nonSettingsSheet(
+                parent: .tab(AppTab.home.rawValue),
+                kind: "readerLaunch"
+            ).allowsFloatingAgent
+        )
     }
 }

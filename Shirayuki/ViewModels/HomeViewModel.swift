@@ -24,6 +24,11 @@ final class HomeViewModel: ObservableViewModel {
     private var lastRecommendedTag: String?
     private let maximumRecommendedBatches = 24
 
+    // Match ReaderViewModel's nonisolated deinit so releasing HomeViewModel from
+    // synchronous XCTest methods does not invoke Swift 6.2's back-deployed
+    // MainActor deinit runtime helper under XCTest's task-local scope.
+    nonisolated deinit {}
+
     var navigationTitle: String {
         selectedMode.displayName
     }

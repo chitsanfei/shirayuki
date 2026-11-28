@@ -47,9 +47,15 @@ struct ShirayukiApp: App {
             AppRankDisplayStore.shared.setDisplay(.tags)
             AppRankDisplayStore.shared.setMaxTagCount(3)
         }
-        if ScreenshotMockMode.isEnabled {
+        if ProcessInfo.processInfo.arguments.contains(ScreenshotMockMode.uiTestResetAgentPositionArgument) {
+            UserDefaults.standard.removeObject(forKey: "agent_floating_button_x")
+            UserDefaults.standard.removeObject(forKey: "agent_floating_button_y")
+        }
+        if ScreenshotMockMode.isShowcaseCapture {
             localization.setLanguage(ScreenshotMockMode.preferredLanguage)
             appearance.setThemeMode(ScreenshotMockMode.preferredTheme)
+        }
+        if ScreenshotMockMode.isEnabled {
             FeedAutoPreviewStore.shared.isEnabled = false
             AppRankDisplayStore.shared.setDisplay(.tags)
             AppRankDisplayStore.shared.setMaxTagCount(3)

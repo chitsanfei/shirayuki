@@ -25,56 +25,77 @@ final class ScreenshotCaptureUITests: XCTestCase {
         app.launch()
 
         // 1. 首页 - 推荐
-        XCTAssertTrue(element(app, id: "feedPage.mock-comic-1").waitForExistence(timeout: 8))
-        XCTAssertTrue(element(app, id: "feedBottomChrome").waitForExistence(timeout: 4))
+        waitUntil(element(app, id: "feedPage.mock-comic-1"), predicate: "exists == true", timeout: 8)
+        waitUntil(element(app, id: "feedBottomChrome"), predicate: "exists == true", timeout: 4)
         capture(name: "iphone-recommended.png", settleSeconds: 0.9)
 
         // 2. 首页 - 最新
         tapModeChip(app, chipID: "homeModeChip.latest")
-        XCTAssertTrue(element(app, id: "homeGridSectionTitle").waitForExistence(timeout: 5))
-        XCTAssertTrue(element(app, id: "comicGridCard.mock-comic-2").waitForExistence(timeout: 5))
+        waitUntil(element(app, id: "homeGridSectionTitle"), predicate: "exists == true AND value == 'latest'", timeout: 5)
+        waitUntil(element(app, id: "comicGridCard.mock-comic-2"), predicate: "exists == true", timeout: 5)
         capture(name: "iphone-latest.png", settleSeconds: 0.9)
 
         // 3. 分类
         tapModeChip(app, chipID: "homeModeChip.categories")
-        XCTAssertTrue(element(app, id: "homeCategoriesTitle").waitForExistence(timeout: 5))
-        XCTAssertTrue(element(app, id: "categoryGridCard.mock-cat-1").waitForExistence(timeout: 5))
-        XCTAssertTrue(element(app, id: "categoryGridCard.mock-cat-2").waitForExistence(timeout: 3))
-        XCTAssertTrue(element(app, id: "categoryGridCard.mock-cat-3").waitForExistence(timeout: 3))
+        waitUntil(element(app, id: "homeCategoriesTitle"), predicate: "exists == true", timeout: 5)
+        waitUntil(element(app, id: "categoryGridCard.mock-cat-1"), predicate: "exists == true", timeout: 5)
+        waitUntil(element(app, id: "categoryGridCard.mock-cat-2"), predicate: "exists == true", timeout: 3)
+        waitUntil(element(app, id: "categoryGridCard.mock-cat-3"), predicate: "exists == true", timeout: 3)
         capture(name: "iphone-categories.png", settleSeconds: 0.9)
 
         // 4. 我的
-        selectRootTab(app, label: "我的", fallbackID: "glassTabBar.profile")
-        XCTAssertTrue(element(app, id: "profileHeaderCard").waitForExistence(timeout: 5))
-        XCTAssertTrue(element(app, id: "profileHeaderAvatar").waitForExistence(timeout: 4))
+        selectRootTab(app, index: 2, fallbackID: "glassTabBar.profile")
+        waitUntil(element(app, id: "profileHeaderCard"), predicate: "exists == true", timeout: 5)
+        waitUntil(element(app, id: "profileHeaderAvatar"), predicate: "exists == true", timeout: 3)
         capture(name: "iphone-profile.png", settleSeconds: 0.9)
 
         // 5. 设置
         let settingsButton = app.buttons.matching(identifier: "profileSettingsButton").firstMatch
-        XCTAssertTrue(settingsButton.waitForExistence(timeout: 4))
+        waitUntil(settingsButton, predicate: "exists == true AND isHittable == true", timeout: 3)
         settingsButton.tap()
-        XCTAssertTrue(element(app, id: "settingsSheet").waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["memorySettingsLink"].waitForExistence(timeout: 4))
+        waitUntil(element(app, id: "settingsSheet"), predicate: "exists == true", timeout: 4)
+        waitUntil(app.buttons["memorySettingsLink"], predicate: "exists == true", timeout: 3)
         capture(name: "iphone-settings.png", settleSeconds: 0.7)
 
         let doneButton = app.buttons.matching(identifier: "settingsDoneButton").firstMatch
-        XCTAssertTrue(doneButton.waitForExistence(timeout: 3))
+        waitUntil(doneButton, predicate: "exists == true AND isHittable == true", timeout: 3)
         doneButton.tap()
-        XCTAssertFalse(element(app, id: "settingsSheet").waitForExistence(timeout: 4))
+        waitUntil(element(app, id: "settingsSheet"), predicate: "exists == false", timeout: 5)
 
         // 6. 漫画阅读器 (返回首页推荐 -> 立即阅读)
-        selectRootTab(app, label: "首页", fallbackID: "glassTabBar.home")
+        selectRootTab(app, index: 0, fallbackID: "glassTabBar.home")
         tapModeChip(app, chipID: "homeModeChip.recommended")
 
         let readButton = app.buttons.matching(identifier: "feedPrimaryReadButton").firstMatch
-        XCTAssertTrue(readButton.waitForExistence(timeout: 6))
+        waitUntil(readButton, predicate: "exists == true AND isHittable == true", timeout: 5)
         readButton.tap()
 
         let readerSurface = element(app, id: "readerSurface")
         let firstPage = element(app, id: "readerZoomPage.0")
-        XCTAssertTrue(readerSurface.waitForExistence(timeout: 8))
-        XCTAssertTrue(firstPage.waitForExistence(timeout: 8))
+        waitUntil(readerSurface, predicate: "exists == true", timeout: 6)
+        waitUntil(firstPage, predicate: "exists == true", timeout: 6)
         capture(name: "iphone-reader.png", settleSeconds: 0.9)
+    }
+
+    @MainActor
+    private func waitUntil(
+        _ object: Any,
+        predicate format: String,
+        timeout: TimeInterval = 5,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let expectation = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: format),
+            object: object
+        )
+        XCTAssertEqual(
+            XCTWaiter().wait(for: [expectation], timeout: timeout),
+            .completed,
+            "Predicate timed out: \(format)",
+            file: file,
+            line: line
+        )
     }
 
     @MainActor
@@ -83,21 +104,22 @@ final class ScreenshotCaptureUITests: XCTestCase {
     }
 
     @MainActor
-    private func selectRootTab(_ app: XCUIApplication, label: String, fallbackID: String) {
-        let tabButton = app.tabBars.buttons[label]
-        if tabButton.waitForExistence(timeout: 3) {
-            tabButton.tap()
+    private func selectRootTab(_ app: XCUIApplication, index: Int, fallbackID: String) {
+        let tabBarButtons = app.tabBars.buttons
+        if tabBarButtons.firstMatch.waitForExistence(timeout: 2),
+           tabBarButtons.count > index {
+            tabBarButtons.element(boundBy: index).tap()
             return
         }
         let fallback = app.buttons.matching(identifier: fallbackID).firstMatch
-        XCTAssertTrue(fallback.waitForExistence(timeout: 3), "Missing tab \(label)")
+        waitUntil(fallback, predicate: "exists == true AND isHittable == true", timeout: 3)
         fallback.tap()
     }
 
     @MainActor
     private func tapModeChip(_ app: XCUIApplication, chipID: String) {
         let chip = app.buttons.matching(identifier: chipID).firstMatch
-        XCTAssertTrue(chip.waitForExistence(timeout: 5), "Missing mode chip \(chipID)")
+        waitUntil(chip, predicate: "exists == true", timeout: 5)
         let modeSelector = element(app, id: "homeModeSelector")
         if modeSelector.waitForExistence(timeout: 2) {
             for _ in 0..<4 {
@@ -115,12 +137,8 @@ final class ScreenshotCaptureUITests: XCTestCase {
                 settle(0.4)
             }
         }
-        let label = chip.staticTexts.firstMatch
-        if label.exists && label.isHittable {
-            label.tap()
-        } else {
-            chip.tap()
-        }
+        waitUntil(chip, predicate: "isHittable == true", timeout: 3)
+        chip.tap()
     }
 
     @MainActor

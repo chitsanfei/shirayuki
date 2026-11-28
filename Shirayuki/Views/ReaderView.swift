@@ -12,6 +12,13 @@ private enum ReaderLayout {
 
 /// Full-screen reader shell coordinating content, controls, sheets, and errors.
 struct ReaderView: View {
+    private enum ActiveReaderSheet: String, Identifiable {
+        case chapters
+        case settings
+
+        var id: String { rawValue }
+    }
+
     @StateObject var viewModel: ReaderViewModel
     /// Allows the feed to present the reader inline with a custom transition.
     /// When nil, the reader keeps the standard modal dismissal behavior.
@@ -19,8 +26,7 @@ struct ReaderView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject private var agentRuntime: AgentRuntime
-    @State private var showChapterSheet = false
-    @State private var showReaderSettings = false
+    @State private var activeSheet: ActiveReaderSheet?
     
     var body: some View {
         GeometryReader { geometry in
@@ -51,14 +57,14 @@ struct ReaderView: View {
                     topInset: safeArea.top,
                     isVisible: shouldShowTopToolbar,
                     onBack: closeReader,
-                    onSettings: { showReaderSettings = true }
+                    onSettings: { activeSheet = .settings }
                 )
                 
                 ReaderBottomToolbar(
                     viewModel: viewModel,
                     bottomInset: safeArea.bottom,
                     isVisible: shouldShowBottomToolbar,
-                    onChapterTap: { showChapterSheet = true }
+                    onChapterTap: { activeSheet = .chapters }
                 )
 
             }
@@ -71,11 +77,13 @@ struct ReaderView: View {
             #if os(iOS)
             .statusBar(hidden: !shouldShowTopToolbar)
             #endif
-            .sheet(isPresented: $showChapterSheet) {
-                ChapterListSheet(viewModel: viewModel)
-            }
-            .sheet(isPresented: $showReaderSettings) {
-                ReaderSettingsSheet(viewModel: viewModel)
+            .sheet(item: $activeSheet) { sheet in
+                switch sheet {
+                case .chapters:
+                    ChapterListSheet(viewModel: viewModel)
+                case .settings:
+                    ReaderSettingsSheet(viewModel: viewModel)
+                }
             }
             .task {
                 agentRuntime.registerReaderSurface(viewModel)
@@ -1187,6 +1195,7 @@ private struct ReaderToolbarOrb: View {
             .font(.system(size: 18, weight: .semibold))
             .foregroundStyle((isDisabled ? Color.white.opacity(0.28) : tint))
             .frame(width: 46, height: 46)
+            .contentShape(Circle())
             .almaGlassEffect(
                 in: Circle(),
                 interactive: true,

@@ -9,31 +9,55 @@ final class ShirayukiUITests: XCTestCase {
     @MainActor
     func testAgentButtonOpensConversationOnLaunch() throws {
         let app = XCUIApplication()
+        app.launchArguments = [
+            "-uitest-mock-session",
+            "-uitest-reset-agent-position"
+        ]
         app.launch()
 
+        waitUntil(element(app, id: "feedPage.mock-comic-1"), predicate: "exists == true", timeout: 5)
+        XCTAssertFalse(
+            app.buttons["agentFloatingButton"].exists,
+            "Floating agent button must be suppressed on immersive recommended feed"
+        )
+
+        tapModeChip(app, chipID: "homeModeChip.latest")
+        assertSectionTitle(app, expectedText: "最新", expectedModeRawValue: "latest")
+
         let button = app.buttons["agentFloatingButton"]
-        XCTAssertTrue(button.waitForExistence(timeout: 5))
+        waitUntil(button, predicate: "exists == true AND isHittable == true", timeout: 5)
         button.tap()
-        XCTAssertTrue(app.otherElements["agentConversationPanel"].waitForExistence(timeout: 2))
+        waitUntil(app.otherElements["agentConversationPanel"], predicate: "exists == true", timeout: 3)
     }
 
     @MainActor
     func testAgentSendShowsUserMessageImmediately() throws {
         let app = XCUIApplication()
-        app.launchArguments.append("--ui-test-agent-failing-provider")
+        app.launchArguments = [
+            "-uitest-mock-session",
+            "--ui-test-agent-failing-provider"
+        ]
         app.launch()
 
-        app.buttons["agentFloatingButton"].tap()
+        waitUntil(element(app, id: "feedPage.mock-comic-1"), predicate: "exists == true", timeout: 5)
+        tapModeChip(app, chipID: "homeModeChip.latest")
+        assertSectionTitle(app, expectedText: "最新", expectedModeRawValue: "latest")
+
+        let agentButton = app.buttons["agentFloatingButton"]
+        waitUntil(agentButton, predicate: "exists == true AND isHittable == true", timeout: 5)
+        agentButton.tap()
         let input = app.textFields["agentInput"]
-        XCTAssertTrue(input.waitForExistence(timeout: 3))
+        waitUntil(input, predicate: "exists == true AND isHittable == true", timeout: 3)
         input.tap()
         input.typeText("hello-live")
         app.buttons.matching(identifier: "agentSendButton").firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["hello-live"].waitForExistence(timeout: 3))
-        XCTAssertTrue(
+        waitUntil(app.staticTexts["hello-live"], predicate: "exists == true", timeout: 3)
+        waitUntil(
             app.descendants(matching: .any)
                 .matching(identifier: "agentState-transport_networkFailed")
-                .firstMatch.waitForExistence(timeout: 3)
+                .firstMatch,
+            predicate: "exists == true",
+            timeout: 3
         )
         attachScreenshot(app, name: "Agent conversation with visible user message")
     }
@@ -41,11 +65,19 @@ final class ShirayukiUITests: XCTestCase {
     @MainActor
     func testAgentSettingsUseUnifiedDeepSeekProviderForm() throws {
         let app = XCUIApplication()
-        app.launchArguments.append("--ui-test-agent-configured-key")
+        app.launchArguments = [
+            "-uitest-unauthenticated",
+            "--ui-test-agent-configured-key"
+        ]
         app.launch()
 
-        app.buttons["settingsButton"].tap()
-        app.buttons["agentSettingsLink"].tap()
+        let settingsButton = app.buttons["settingsButton"]
+        waitUntil(settingsButton, predicate: "exists == true AND isHittable == true", timeout: 5)
+        XCTAssertFalse(app.buttons["agentFloatingButton"].exists)
+        settingsButton.tap()
+        let agentLink = app.buttons["agentSettingsLink"]
+        waitUntil(agentLink, predicate: "exists == true AND isHittable == true", timeout: 3)
+        agentLink.tap()
 
         let model = app.textFields["agentModelField"]
         let endpoint = app.textFields["agentBaseURLField"]
@@ -120,72 +152,96 @@ final class ShirayukiUITests: XCTestCase {
     @MainActor
     func testAgentSessionDeletionRequiresConfirmationAndShowsNotice() throws {
         let app = XCUIApplication()
+        app.launchArguments = ["-uitest-unauthenticated"]
         app.launch()
 
-        app.buttons["settingsButton"].tap()
-        app.buttons["agentSettingsLink"].tap()
+        let settingsButton = app.buttons["settingsButton"]
+        waitUntil(settingsButton, predicate: "exists == true AND isHittable == true", timeout: 5)
+        XCTAssertFalse(app.buttons["agentFloatingButton"].exists)
+        settingsButton.tap()
+        let agentLink = app.buttons["agentSettingsLink"]
+        waitUntil(agentLink, predicate: "exists == true AND isHittable == true", timeout: 3)
+        agentLink.tap()
 
         let deleteSessions = app.buttons["agentSettingsDeleteAllSessionsButton"]
-        XCTAssertTrue(deleteSessions.waitForExistence(timeout: 3))
+        waitUntil(deleteSessions, predicate: "exists == true AND isHittable == true", timeout: 3)
         deleteSessions.tap()
         let confirm = app.buttons.matching(
             identifier: "agentSettingsConfirm-deleteSessions"
         ).firstMatch
-        XCTAssertTrue(confirm.waitForExistence(timeout: 2))
+        waitUntil(confirm, predicate: "exists == true AND isHittable == true", timeout: 2)
         confirm.tap()
-        XCTAssertTrue(
-            app.buttons["agentSettingsNoticeDismissButton"].waitForExistence(timeout: 2)
+        waitUntil(
+            app.buttons["agentSettingsNoticeDismissButton"],
+            predicate: "exists == true",
+            timeout: 2
         )
     }
 
     @MainActor
     func testOfflineCleanupRequiresConfirmationAndShowsNotice() throws {
         let app = XCUIApplication()
+        app.launchArguments = ["-uitest-unauthenticated"]
         app.launch()
 
-        app.buttons["settingsButton"].tap()
+        let settingsButton = app.buttons["settingsButton"]
+        waitUntil(settingsButton, predicate: "exists == true AND isHittable == true", timeout: 5)
+        settingsButton.tap()
         let storage = app.buttons["storageSettingsLink"]
         for _ in 0..<5 where !storage.isHittable {
             app.swipeUp()
         }
-        XCTAssertTrue(storage.waitForExistence(timeout: 3))
-        XCTAssertTrue(storage.isHittable)
+        waitUntil(storage, predicate: "exists == true AND isHittable == true", timeout: 3)
         storage.tap()
 
         let clearOffline = app.buttons["storageSettingsClearOfflineButton"]
-        XCTAssertTrue(clearOffline.waitForExistence(timeout: 3))
+        waitUntil(clearOffline, predicate: "exists == true AND isHittable == true", timeout: 3)
         clearOffline.tap()
         let confirm = app.buttons.matching(
             identifier: "storageSettingsConfirm-clearOffline"
         ).firstMatch
-        XCTAssertTrue(confirm.waitForExistence(timeout: 2))
+        waitUntil(confirm, predicate: "exists == true AND isHittable == true", timeout: 2)
         confirm.tap()
-        XCTAssertTrue(
-            app.buttons["storageSettingsNoticeDismissButton"].waitForExistence(timeout: 2)
+        waitUntil(
+            app.buttons["storageSettingsNoticeDismissButton"],
+            predicate: "exists == true",
+            timeout: 2
         )
     }
 
     @MainActor
     func testSettingsSuppressesAgentButton() throws {
         let app = XCUIApplication()
+        app.launchArguments = ["--ui-test-agent-surfaces"]
         app.launch()
 
-        XCTAssertTrue(app.buttons["agentFloatingButton"].waitForExistence(timeout: 5))
-        let settings = app.buttons["settingsButton"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 2))
-        settings.tap()
-        XCTAssertTrue(app.otherElements["settingsSheet"].waitForExistence(timeout: 2))
-        XCTAssertFalse(app.buttons["agentFloatingButton"].exists)
+        let agentButton = app.buttons["agentFloatingButton"]
+        waitUntil(agentButton, predicate: "exists == true AND isHittable == true", timeout: 5)
+
+        let settingsButton = app.buttons["settingsFixtureButton"]
+        waitUntil(settingsButton, predicate: "exists == true AND isHittable == true", timeout: 3)
+        settingsButton.tap()
+        waitUntil(element(app, id: "settingsSheet"), predicate: "exists == true", timeout: 4)
+        waitUntil(agentButton, predicate: "exists == false", timeout: 4)
+
+        let doneButton = app.buttons.matching(identifier: "settingsDoneButton").firstMatch
+        waitUntil(doneButton, predicate: "exists == true AND isHittable == true", timeout: 3)
+        doneButton.tap()
+        waitUntil(element(app, id: "settingsSheet"), predicate: "exists == false", timeout: 4)
+        waitUntil(agentButton, predicate: "exists == true", timeout: 4)
     }
 
     @MainActor
     func testContentFilterAndAppearanceSettings() throws {
         let app = XCUIApplication()
+        app.launchArguments = ["-uitest-unauthenticated"]
         app.launch()
 
-        app.buttons["settingsButton"].tap()
+        let settingsButton = app.buttons["settingsButton"]
+        waitUntil(settingsButton, predicate: "exists == true AND isHittable == true", timeout: 5)
+        settingsButton.tap()
         let contentFilter = app.buttons["contentFilterSettingsLink"]
-        XCTAssertTrue(contentFilter.waitForExistence(timeout: 3))
+        waitUntil(contentFilter, predicate: "exists == true AND isHittable == true", timeout: 3)
         contentFilter.tap()
 
         app.buttons["addBlockedWordButton"].tap()
@@ -237,35 +293,124 @@ final class ShirayukiUITests: XCTestCase {
         app.launchArguments.append("--ui-test-agent-surfaces")
         app.launch()
 
-        XCTAssertTrue(app.buttons["agentFloatingButton"].waitForExistence(timeout: 5))
+        waitUntil(app.buttons["agentFloatingButton"], predicate: "exists == true", timeout: 5)
         for (buttonID, sheetID) in [
             ("searchFiltersButton", "searchFiltersSheet"),
             ("downloadOptionsButton", "downloadOptionsSheet"),
             ("offlineDownloadButton", "offlineDownloadSheet")
         ] {
             let trigger = app.buttons[buttonID]
-            XCTAssertTrue(trigger.waitForExistence(timeout: 2))
+            waitUntil(trigger, predicate: "exists == true AND isHittable == true", timeout: 3)
             trigger.tap()
             let sheet = app.otherElements[sheetID]
-            XCTAssertTrue(sheet.waitForExistence(timeout: 2))
+            waitUntil(sheet, predicate: "exists == true", timeout: 4)
             XCTAssertEqual(app.buttons.matching(identifier: "agentFloatingButton").count, 1)
             dismiss(sheet)
-            XCTAssertTrue(trigger.waitForExistence(timeout: 2))
+            waitUntil(trigger, predicate: "exists == true", timeout: 3)
         }
 
         app.buttons["readerFixtureButton"].tap()
-        XCTAssertTrue(app.otherElements["readerSurface"].waitForExistence(timeout: 5))
+        waitUntil(app.otherElements["readerSurface"], predicate: "exists == true", timeout: 4)
         XCTAssertEqual(app.buttons.matching(identifier: "agentFloatingButton").count, 1)
 
-        app.buttons["readerChapterButton"].tap()
+        let chapterButton = app.buttons["readerChapterButton"]
+        waitUntil(chapterButton, predicate: "exists == true AND isHittable == true", timeout: 3)
+        chapterButton.tap()
         let chapterSheet = app.otherElements["readerChapterSheet"]
-        XCTAssertTrue(chapterSheet.waitForExistence(timeout: 2))
+        waitUntil(chapterSheet, predicate: "exists == true", timeout: 4)
         XCTAssertEqual(app.buttons.matching(identifier: "agentFloatingButton").count, 1)
         dismiss(chapterSheet)
 
-        app.buttons["readerSettingsButton"].tap()
-        XCTAssertTrue(app.otherElements["readerSettingsSheet"].waitForExistence(timeout: 2))
+        let readerSettingsButton = app.buttons["readerSettingsButton"]
+        waitUntil(readerSettingsButton, predicate: "exists == true AND isHittable == true", timeout: 3)
+        readerSettingsButton.tap()
+        waitUntil(app.otherElements["readerSettingsSheet"], predicate: "exists == true", timeout: 4)
         XCTAssertEqual(app.buttons.matching(identifier: "agentFloatingButton").count, 1)
+    }
+
+    @MainActor
+    func testFloatingAgentAllowlistDragPersistenceAndReaderAvoidance() throws {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-uitest-mock-session",
+            "-uitest-reset-agent-position"
+        ]
+        app.launch()
+
+        // 1. 首页-推荐 (full-screen immersive): floating orb must be hidden.
+        waitUntil(element(app, id: "feedPage.mock-comic-1"), predicate: "exists == true", timeout: 5)
+        XCTAssertFalse(app.buttons["agentFloatingButton"].exists)
+
+        // 2. 首页-最新 (grid): floating orb visible (single instance) and draggable.
+        tapModeChip(app, chipID: "homeModeChip.latest")
+        assertSectionTitle(app, expectedText: "最新", expectedModeRawValue: "latest")
+        let agentButton = app.buttons["agentFloatingButton"]
+        waitUntil(agentButton, predicate: "exists == true AND isHittable == true", timeout: 5)
+        XCTAssertEqual(app.buttons.matching(identifier: "agentFloatingButton").count, 1)
+
+        let initialMidX = agentButton.frame.midX
+        let start = agentButton.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let dragTarget = app.coordinate(withNormalizedOffset: CGVector(dx: 0.16, dy: 0.55))
+        start.press(forDuration: 0.15, thenDragTo: dragTarget)
+        waitUntil(agentButton, predicate: "isHittable == true", timeout: 3)
+        let draggedMidX = agentButton.frame.midX
+        XCTAssertGreaterThan(abs(draggedMidX - initialMidX), 80, "Floating button should drag across screen")
+
+        // 3. 首页-分类: floating orb stays visible at dragged position.
+        tapModeChip(app, chipID: "homeModeChip.categories")
+        waitUntil(element(app, id: "homeCategoriesTitle"), predicate: "exists == true", timeout: 5)
+        waitUntil(agentButton, predicate: "exists == true", timeout: 4)
+        XCTAssertEqual(app.buttons.matching(identifier: "agentFloatingButton").count, 1)
+        XCTAssertEqual(agentButton.frame.midX, draggedMidX, accuracy: 16)
+
+        // 4. 漫画详情: floating orb visible and unique.
+        tapModeChip(app, chipID: "homeModeChip.latest")
+        let comicCard = element(app, id: "comicGridCard.mock-comic-2")
+        waitUntil(comicCard, predicate: "exists == true AND isHittable == true", timeout: 5)
+        comicCard.tap()
+        waitUntil(element(app, id: "comicDetailHeader"), predicate: "exists == true", timeout: 5)
+        waitUntil(agentButton, predicate: "exists == true", timeout: 4)
+        XCTAssertEqual(app.buttons.matching(identifier: "agentFloatingButton").count, 1)
+        let backButton = app.navigationBars.buttons.element(boundBy: 0)
+        if backButton.waitForExistence(timeout: 2) && backButton.isHittable {
+            backButton.tap()
+        }
+
+        // 5. 对话 & 我的 tabs: floating orb explicitly suppressed.
+        selectRootTab(app, index: 1, fallbackID: "glassTabBar.chat")
+        waitUntil(element(app, id: "agentConversationPanel"), predicate: "exists == true", timeout: 4)
+        waitUntil(agentButton, predicate: "exists == false", timeout: 3)
+
+        selectRootTab(app, index: 2, fallbackID: "glassTabBar.profile")
+        waitUntil(element(app, id: "profileHeaderCard"), predicate: "exists == true", timeout: 4)
+        waitUntil(agentButton, predicate: "exists == false", timeout: 3)
+
+        // 6. Relaunch without resetting position: verify dragged position persisted.
+        app.terminate()
+        let relaunched = XCUIApplication()
+        relaunched.launchArguments = ["-uitest-mock-session"]
+        relaunched.launch()
+        waitUntil(element(relaunched, id: "feedPage.mock-comic-1"), predicate: "exists == true", timeout: 5)
+        XCTAssertFalse(relaunched.buttons["agentFloatingButton"].exists)
+
+        tapModeChip(relaunched, chipID: "homeModeChip.latest")
+        let persistedButton = relaunched.buttons["agentFloatingButton"]
+        waitUntil(persistedButton, predicate: "exists == true", timeout: 5)
+        XCTAssertEqual(persistedButton.frame.midX, draggedMidX, accuracy: 16)
+
+        // 7. Return to 首页-推荐 (suppressed again) then open 阅读器 (visible, count == 1, avoids controls).
+        tapModeChip(relaunched, chipID: "homeModeChip.recommended")
+        waitUntil(element(relaunched, id: "feedPage.mock-comic-1"), predicate: "exists == true", timeout: 5)
+        waitUntil(persistedButton, predicate: "exists == false", timeout: 4)
+
+        let readButton = relaunched.buttons.matching(identifier: "feedPrimaryReadButton").firstMatch
+        waitUntil(readButton, predicate: "exists == true AND isHittable == true", timeout: 5)
+        readButton.tap()
+        waitUntil(element(relaunched, id: "readerSurface"), predicate: "exists == true", timeout: 6)
+        waitUntil(persistedButton, predicate: "exists == true", timeout: 5)
+        XCTAssertEqual(relaunched.buttons.matching(identifier: "agentFloatingButton").count, 1)
+        XCTAssertGreaterThanOrEqual(persistedButton.frame.minY, relaunched.frame.minY + 60)
+        XCTAssertLessThanOrEqual(persistedButton.frame.maxY, relaunched.frame.maxY - 180)
     }
 
     @MainActor
@@ -378,7 +523,7 @@ final class ShirayukiUITests: XCTestCase {
 
         // Switch to 日榜 (0-tag vs 3-tag cards) and verify identical row alignment.
         tapModeChip(app, chipID: "homeModeChip.daily")
-        assertSectionTitle(app, expectedText: "日榜")
+        assertSectionTitle(app, expectedText: "日榜", expectedModeRawValue: "daily")
         assertHeaderAligned(app, baseline: baselineHeaderFrame, modeName: "日榜")
         assertComicGridRowAligned(
             app,
@@ -404,7 +549,7 @@ final class ShirayukiUITests: XCTestCase {
 
         // Return to 最新, rotate to landscape, and verify multi-column alignment without distortion.
         tapModeChip(app, chipID: "homeModeChip.latest")
-        assertSectionTitle(app, expectedText: "最新")
+        assertSectionTitle(app, expectedText: "最新", expectedModeRawValue: "latest")
         XCUIDevice.shared.orientation = .landscapeLeft
         XCTAssertTrue(waitForLandscapeStability(app))
         assertComicGridRowAligned(
@@ -427,23 +572,23 @@ final class ShirayukiUITests: XCTestCase {
         attachScreenshot(app, name: "After - Home Recommended")
 
         tapModeChip(app, chipID: "homeModeChip.latest")
-        assertSectionTitle(app, expectedText: "最新")
+        assertSectionTitle(app, expectedText: "最新", expectedModeRawValue: "latest")
         attachScreenshot(app, name: "After - Home Latest")
 
-        selectRootTab(app, label: "对话", fallbackID: "glassTabBar.chat")
+        selectRootTab(app, index: 1, fallbackID: "glassTabBar.chat")
         let chatPanel = element(app, id: "agentConversationPanel")
-        XCTAssertTrue(chatPanel.waitForExistence(timeout: 4))
+        waitUntil(chatPanel, predicate: "exists == true", timeout: 4)
         attachScreenshot(app, name: "After - Chat Tab")
 
-        selectRootTab(app, label: "我的", fallbackID: "glassTabBar.profile")
+        selectRootTab(app, index: 2, fallbackID: "glassTabBar.profile")
         let card = element(app, id: "profileHeaderCard")
         let stack = element(app, id: "profileIdentityStack")
         let avatar = element(app, id: "profileHeaderAvatar")
         let name = element(app, id: "profileHeaderName")
-        XCTAssertTrue(card.waitForExistence(timeout: 4))
-        XCTAssertTrue(stack.waitForExistence(timeout: 3))
-        XCTAssertTrue(avatar.waitForExistence(timeout: 3))
-        XCTAssertTrue(name.waitForExistence(timeout: 3))
+        waitUntil(card, predicate: "exists == true", timeout: 4)
+        waitUntil(stack, predicate: "exists == true", timeout: 3)
+        waitUntil(avatar, predicate: "exists == true", timeout: 3)
+        waitUntil(name, predicate: "exists == true", timeout: 3)
 
         XCTAssertEqual(avatar.frame.midX, card.frame.midX, accuracy: 2.5, "Profile avatar not horizontally centered")
         XCTAssertEqual(name.frame.midX, card.frame.midX, accuracy: 2.5, "Profile name not horizontally centered")
@@ -452,14 +597,15 @@ final class ShirayukiUITests: XCTestCase {
         attachScreenshot(app, name: "After - Profile Centered")
 
         let settingsButton = app.buttons.matching(identifier: "profileSettingsButton").firstMatch
-        XCTAssertTrue(settingsButton.waitForExistence(timeout: 3))
+        waitUntil(settingsButton, predicate: "exists == true AND isHittable == true", timeout: 3)
         settingsButton.tap()
 
-        XCTAssertTrue(app.buttons["memorySettingsLink"].waitForExistence(timeout: 4))
-        XCTAssertTrue(app.buttons["feedPreviewSettingsLink"].waitForExistence(timeout: 3))
-        XCTAssertTrue(app.buttons["agentSettingsLink"].waitForExistence(timeout: 3))
+        waitUntil(element(app, id: "settingsSheet"), predicate: "exists == true", timeout: 4)
+        waitUntil(app.buttons["memorySettingsLink"], predicate: "exists == true", timeout: 4)
+        waitUntil(app.buttons["feedPreviewSettingsLink"], predicate: "exists == true", timeout: 3)
+        waitUntil(app.buttons["agentSettingsLink"], predicate: "exists == true", timeout: 3)
         XCTAssertFalse(
-            app.staticTexts["推荐与记忆"].exists,
+            app.staticTexts["推荐与记忆"].exists || app.staticTexts["Recommendations & Memory"].exists,
             "Settings should not have a separate 推荐与记忆 section header"
         )
         attachScreenshot(app, name: "After - Settings Flat List")
@@ -597,14 +743,37 @@ final class ShirayukiUITests: XCTestCase {
     }
 
     @MainActor
-    private func selectRootTab(_ app: XCUIApplication, label: String, fallbackID: String) {
-        let tabButton = app.tabBars.buttons[label]
-        if tabButton.waitForExistence(timeout: 3) {
-            tabButton.tap()
+    private func waitUntil(
+        _ object: Any,
+        predicate format: String,
+        timeout: TimeInterval = 5,
+        message: String? = nil,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let expectation = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: format),
+            object: object
+        )
+        XCTAssertEqual(
+            XCTWaiter().wait(for: [expectation], timeout: timeout),
+            .completed,
+            message ?? "Predicate timed out: \(format)",
+            file: file,
+            line: line
+        )
+    }
+
+    @MainActor
+    private func selectRootTab(_ app: XCUIApplication, index: Int, fallbackID: String) {
+        let tabBarButtons = app.tabBars.buttons
+        if tabBarButtons.firstMatch.waitForExistence(timeout: 2),
+           tabBarButtons.count > index {
+            tabBarButtons.element(boundBy: index).tap()
             return
         }
         let fallback = app.buttons.matching(identifier: fallbackID).firstMatch
-        XCTAssertTrue(fallback.waitForExistence(timeout: 3), "Missing tab \(label)")
+        waitUntil(fallback, predicate: "exists == true AND isHittable == true", timeout: 3)
         fallback.tap()
     }
 
@@ -629,30 +798,43 @@ final class ShirayukiUITests: XCTestCase {
     @MainActor
     private func tapModeChip(_ app: XCUIApplication, chipID: String) {
         let chip = app.buttons.matching(identifier: chipID).firstMatch
-        XCTAssertTrue(chip.waitForExistence(timeout: 4), "Missing chip \(chipID)")
+        waitUntil(chip, predicate: "exists == true", timeout: 5, message: "Missing chip \(chipID)")
         let modeSelector = element(app, id: "homeModeSelector")
         if modeSelector.waitForExistence(timeout: 2) {
-            if chip.frame.maxX > app.frame.maxX - 4 {
-                modeSelector.swipeLeft()
-            } else if chip.frame.minX < app.frame.minX + 4 {
-                modeSelector.swipeRight()
+            for _ in 0..<4 {
+                if chip.frame.maxX > app.frame.maxX - 16 {
+                    let start = modeSelector.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5))
+                    let end = modeSelector.coordinate(withNormalizedOffset: CGVector(dx: 0.20, dy: 0.5))
+                    start.press(forDuration: 0.05, thenDragTo: end)
+                } else if chip.frame.minX < app.frame.minX + 16 {
+                    let start = modeSelector.coordinate(withNormalizedOffset: CGVector(dx: 0.20, dy: 0.5))
+                    let end = modeSelector.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5))
+                    start.press(forDuration: 0.05, thenDragTo: end)
+                } else {
+                    break
+                }
+                RunLoop.current.run(until: Date().addingTimeInterval(0.35))
             }
         }
-        let label = chip.staticTexts.firstMatch
-        if label.exists && label.isHittable {
-            label.tap()
-        } else {
-            chip.tap()
-        }
+        waitUntil(chip, predicate: "isHittable == true", timeout: 3, message: "Chip \(chipID) not hittable")
+        chip.tap()
     }
 
     @MainActor
-    private func assertSectionTitle(_ app: XCUIApplication, expectedText: String) {
+    private func assertSectionTitle(
+        _ app: XCUIApplication,
+        expectedText: String,
+        expectedModeRawValue: String? = nil
+    ) {
         let title = element(app, id: "homeGridSectionTitle")
-        XCTAssertTrue(title.waitForExistence(timeout: 4))
-        let predicate = NSPredicate(format: "label == %@", expectedText)
-        let exp = XCTNSPredicateExpectation(predicate: predicate, object: title)
-        XCTAssertEqual(XCTWaiter().wait(for: [exp], timeout: 3), .completed, "Expected section title \(expectedText)")
+        waitUntil(title, predicate: "exists == true", timeout: 5)
+        let format = expectedModeRawValue != nil ? "value == %@" : "label == %@"
+        let arg: CVarArg = expectedModeRawValue ?? expectedText
+        let exp = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: format, arg),
+            object: title
+        )
+        XCTAssertEqual(XCTWaiter().wait(for: [exp], timeout: 4), .completed, "Expected section title \(expectedText)")
     }
 
     @MainActor
