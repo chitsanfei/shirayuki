@@ -65,7 +65,7 @@ struct HomeRecommendedFeedView: View {
             let pageHeight = geometry.size.height + insets.top + insets.bottom
 
             ZStack {
-                Color.black.ignoresSafeArea()
+                AppTabBackground()
 
                 if visibleComics.isEmpty {
                     feedStateView
@@ -87,7 +87,7 @@ struct HomeRecommendedFeedView: View {
             .animation(.easeInOut(duration: 0.25), value: autoPreview.hasImages)
             .animation(.easeInOut(duration: 0.25), value: autoPreview.currentIndex)
         }
-        .background(Color.black)
+        .background { AppTabBackground() }
         #if os(iOS)
         .toolbar(.hidden, for: .navigationBar)
         #endif
@@ -209,7 +209,7 @@ struct HomeRecommendedFeedView: View {
     private var topChrome: some View {
         HomeHeaderBlock(
             viewModel: viewModel,
-            style: .immersive,
+            style: visibleComics.isEmpty ? .standard : .immersive,
             isCategoriesActive: isCategoriesActive,
             onSearch: onSearch,
             onShowCategories: onShowCategories,
@@ -343,39 +343,29 @@ struct HomeRecommendedFeedView: View {
 
     private var feedStateView: some View {
         ZStack {
-            LinearGradient(
-                colors: [Color.black, Color(red: 0.09, green: 0.08, blue: 0.14)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .ignoresSafeArea()
-
-            RadialGradient(
-                colors: [Color.accentColor.opacity(0.34), .clear],
-                center: .topTrailing,
-                startRadius: 20,
-                endRadius: 420
-            )
-            .ignoresSafeArea()
+            if viewModel.isLoading {
+                AppGlassBackdrop()
+            } else {
+                AppTabBackground()
+            }
 
             VStack(spacing: 14) {
                 if viewModel.isLoading {
                     ProgressView()
                         .controlSize(.large)
-                        .tint(.white)
                     Text(localization.text("feed.loading"))
                         .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.8))
+                        .foregroundStyle(.secondary)
                 } else if let errorMessage = viewModel.errorMessage {
                     Image(systemName: "exclamationmark.triangle")
                         .font(.system(size: 34, weight: .medium))
                         .foregroundStyle(.orange)
                     Text(localization.text("feed.error"))
                         .font(.system(size: 19, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(.primary)
                     Text(errorMessage)
                         .font(.system(size: 12.5))
-                        .foregroundStyle(.white.opacity(0.65))
+                        .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                         .lineLimit(4)
                     Button {
@@ -383,31 +373,27 @@ struct HomeRecommendedFeedView: View {
                     } label: {
                         Text(localization.text("common.reload"))
                             .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(.black)
-                            .padding(.horizontal, 18)
-                            .padding(.vertical, 10)
-                            .background(Color.white.opacity(0.9), in: Capsule())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.borderedProminent)
                 } else {
                     Image(systemName: "book.closed")
                         .font(.system(size: 36, weight: .regular))
-                        .foregroundStyle(.white.opacity(0.65))
+                        .foregroundStyle(.secondary.opacity(0.65))
                     Text(localization.text(viewModel.resultsHiddenAtTerminal(for: blockedWords.currentSnapshot)
                                           ? "feed.filterHidden"
                                           : "feed.empty.title"))
                         .font(.system(size: 19, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(.primary)
                     Text(localization.text("feed.empty.subtitle"))
                         .font(.system(size: 12.5))
-                        .foregroundStyle(.white.opacity(0.62))
+                        .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                 }
             }
             .padding(26)
             .almaGlassEffect(
                 in: RoundedRectangle(cornerRadius: 28, style: .continuous),
-                fallbackStroke: Color.white.opacity(0.18)
+                fallbackStroke: Color.primary.opacity(0.10)
             )
             .padding(.horizontal, 34)
         }

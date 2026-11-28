@@ -44,7 +44,7 @@ struct HomeLegacyGridView: View {
                 onStepMode?(direction)
             }
         }
-        .background { AppGlassBackdrop() }
+        .background { AppTabBackground() }
     }
 
     private var comicsSection: some View {

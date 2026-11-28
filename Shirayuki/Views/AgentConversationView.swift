@@ -144,7 +144,7 @@ struct AgentConversationView: View {
 
     private var tabBody: some View {
         ZStack {
-            AppGlassBackdrop()
+            AppTabBackground()
             VStack(spacing: 0) {
                 header
                 messages

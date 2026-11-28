@@ -50,7 +50,7 @@ struct HomeCategoriesView: View {
                 onStepMode?(direction)
             }
         }
-        .background { AppGlassBackdrop() }
+        .background { AppTabBackground() }
         .task {
             guard viewModel.categories.isEmpty else { return }
             await viewModel.loadCategories()

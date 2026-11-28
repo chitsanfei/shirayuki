@@ -54,7 +54,7 @@ struct ProfileView: View {
                 .scrollIndicators(.hidden)
                 .refreshable { await viewModel.loadProfile() }
             }
-            .background { AppGlassBackdrop() }
+            .background { AppTabBackground() }
             #if os(iOS)
             .toolbar(.hidden, for: .navigationBar)
             #endif

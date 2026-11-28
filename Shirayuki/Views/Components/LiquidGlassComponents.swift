@@ -286,7 +286,18 @@ struct MenuTile: View {
 
 // MARK: - Liquid Glass Surfaces
 
-/// Soft, content-first background used by the tab surfaces.
+/// Plain adaptive background for the three primary tabs: pure black in dark
+/// mode, pure white in light mode. Tinted backdrops are reserved for loading.
+struct AppTabBackground: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        (colorScheme == .dark ? Color.black : Color.white)
+            .ignoresSafeArea()
+    }
+}
+
+/// Soft, content-first background used by loading and startup surfaces.
 struct AppGlassBackdrop: View {
     @Environment(\.colorScheme) private var colorScheme
 

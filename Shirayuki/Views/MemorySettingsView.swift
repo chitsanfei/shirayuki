@@ -31,7 +31,7 @@ struct MemorySettingsView: View {
             .padding(.bottom, 44)
         }
         .scrollDismissesKeyboard(.interactively)
-        .background { AppGlassBackdrop() }
+        .background { AppTabBackground() }
         .navigationTitle(localization.text("memory.title"))
         #if os(iOS)
         .toolbar(.visible, for: .navigationBar)
