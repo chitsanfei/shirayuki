@@ -96,11 +96,491 @@ nonisolated private enum AppLocalizationCatalog {
             .english: "Search",
             .japanese: "検索"
         ],
+        "tab.chat": [
+            .simplifiedChinese: "对话",
+            .traditionalChinese: "對話",
+            .english: "Chat",
+            .japanese: "チャット"
+        ],
         "tab.profile": [
             .simplifiedChinese: "我的",
             .traditionalChinese: "我的",
             .english: "Profile",
             .japanese: "マイ"
+        ],
+        "home.recommended": [
+            .simplifiedChinese: "推荐",
+            .traditionalChinese: "推薦",
+            .english: "For You",
+            .japanese: "おすすめ"
+        ],
+        "home.subtitle": [
+            .simplifiedChinese: "为你挑选的漫画",
+            .traditionalChinese: "為你挑選的漫畫",
+            .english: "Comics picked for you",
+            .japanese: "あなたのための漫画"
+        ],
+        "feed.favorite": [
+            .simplifiedChinese: "收藏",
+            .traditionalChinese: "收藏",
+            .english: "Save",
+            .japanese: "保存"
+        ],
+        "feed.favorited": [
+            .simplifiedChinese: "已收藏",
+            .traditionalChinese: "已收藏",
+            .english: "Saved",
+            .japanese: "保存済み"
+        ],
+        "feed.unfavorited": [
+            .simplifiedChinese: "已取消收藏",
+            .traditionalChinese: "已取消收藏",
+            .english: "Removed from saves",
+            .japanese: "保存を解除しました"
+        ],
+        "feed.savedToast": [
+            .simplifiedChinese: "收藏成功",
+            .traditionalChinese: "收藏成功",
+            .english: "Saved to favorites",
+            .japanese: "お気に入りに保存しました"
+        ],
+        "feed.errorToast": [
+            .simplifiedChinese: "操作失败，请稍后重试",
+            .traditionalChinese: "操作失敗，請稍後再試",
+            .english: "That didn't work. Try again.",
+            .japanese: "失敗しました。もう一度お試しください。"
+        ],
+        "feed.ask.prompt": [
+            .simplifiedChinese: "根据我的口味，推荐几部和《%@》类似的漫画。",
+            .traditionalChinese: "根據我的口味，推薦幾部和《%@》類似的漫畫。",
+            .english: "Based on my taste, recommend a few comics similar to \"%@\".",
+            .japanese: "好みに合わせて「%@」に似た漫画をいくつか紹介して。"
+        ],
+        "feed.comments": [
+            .simplifiedChinese: "评论",
+            .traditionalChinese: "評論",
+            .english: "Comments",
+            .japanese: "コメント"
+        ],
+        "feed.detail": [
+            .simplifiedChinese: "详情",
+            .traditionalChinese: "詳情",
+            .english: "Details",
+            .japanese: "詳細"
+        ],
+        "feed.ask": [
+            .simplifiedChinese: "问问",
+            .traditionalChinese: "問問",
+            .english: "Ask",
+            .japanese: "聞く"
+        ],
+        "feed.read": [
+            .simplifiedChinese: "立即阅读",
+            .traditionalChinese: "立即閱讀",
+            .english: "Read Now",
+            .japanese: "今すぐ読む"
+        ],
+        "feed.hint": [
+            .simplifiedChinese: "上滑继续",
+            .traditionalChinese: "上滑繼續",
+            .english: "Swipe up for more",
+            .japanese: "上にスワイプ"
+        ],
+        "feed.loading": [
+            .simplifiedChinese: "正在为你挑选…",
+            .traditionalChinese: "正在為你挑選…",
+            .english: "Picking something for you…",
+            .japanese: "あなたのために選んでいます…"
+        ],
+        "feed.empty.title": [
+            .simplifiedChinese: "暂时没有内容",
+            .traditionalChinese: "暫時沒有內容",
+            .english: "Nothing here yet",
+            .japanese: "まだ何もありません"
+        ],
+        "feed.empty.subtitle": [
+            .simplifiedChinese: "换个榜单或稍后再试",
+            .traditionalChinese: "換個榜單或稍後再試",
+            .english: "Try another chart or come back later.",
+            .japanese: "別のランキングを試すか、後でもう一度。"
+        ],
+        "feed.error": [
+            .simplifiedChinese: "加载失败",
+            .traditionalChinese: "載入失敗",
+            .english: "Couldn't load the feed",
+            .japanese: "読み込みに失敗しました"
+        ],
+        "feed.stats.pages": [
+            .simplifiedChinese: "页",
+            .traditionalChinese: "頁",
+            .english: "pages",
+            .japanese: "ページ"
+        ],
+        "feed.stats.chapters": [
+            .simplifiedChinese: "章",
+            .traditionalChinese: "章",
+            .english: "chapters",
+            .japanese: "話"
+        ],
+        "feed.stats.likes": [
+            .simplifiedChinese: "赞",
+            .traditionalChinese: "讚",
+            .english: "likes",
+            .japanese: "いいね"
+        ],
+        "feed.filterHidden": [
+            .simplifiedChinese: "内容已被过滤",
+            .traditionalChinese: "內容已被過濾",
+            .english: "Hidden by your content filter",
+            .japanese: "フィルターで非表示"
+        ],
+        "chat.subtitle": [
+            .simplifiedChinese: "你的漫画搭子",
+            .traditionalChinese: "你的漫畫搭子",
+            .english: "Your comic companion",
+            .japanese: "あなたの漫画相棒"
+        ],
+        "chat.empty.title": [
+            .simplifiedChinese: "想看点什？",
+            .traditionalChinese: "想看點什麼？",
+            .english: "What are you in the mood for?",
+            .japanese: "何を読みたい？"
+        ],
+        "chat.suggestion.1": [
+            .simplifiedChinese: "推荐一部治愈系漫画",
+            .traditionalChinese: "推薦一部治癒系漫畫",
+            .english: "Recommend a cozy comic",
+            .japanese: "癒やし系の漫画を教えて"
+        ],
+        "chat.suggestion.2": [
+            .simplifiedChinese: "搜一下最近很火的漫画",
+            .traditionalChinese: "搜一下最近很紅的漫畫",
+            .english: "Search trending comics",
+            .japanese: "話題の漫画を探して"
+        ],
+        "chat.suggestion.3": [
+            .simplifiedChinese: "看看我的收藏里有什么",
+            .traditionalChinese: "看看我的收藏裡有什麼",
+            .english: "What's in my favorites?",
+            .japanese: "お気に入りを見せて"
+        ],
+        "chat.suggestion.4": [
+            .simplifiedChinese: "继续上次没读完的",
+            .traditionalChinese: "繼續上次沒讀完的",
+            .english: "Continue where I left off",
+            .japanese: "前回の続きを読みたい"
+        ],
+        "chat.search.results": [
+            .simplifiedChinese: "找到 %d 部漫画",
+            .traditionalChinese: "找到 %d 部漫畫",
+            .english: "%d comics found",
+            .japanese: "%d 件見つかりました"
+        ],
+        "chat.search.empty": [
+            .simplifiedChinese: "没有找到相关漫画",
+            .traditionalChinese: "沒有找到相關漫畫",
+            .english: "No comics found",
+            .japanese: "見つかりませんでした"
+        ],
+        "profile.section.preferences": [
+            .simplifiedChinese: "偏好",
+            .traditionalChinese: "偏好",
+            .english: "Preferences",
+            .japanese: "好み"
+        ],
+        "profile.section.account": [
+            .simplifiedChinese: "账户",
+            .traditionalChinese: "帳戶",
+            .english: "Account",
+            .japanese: "アカウント"
+        ],
+        "profile.personalization": [
+            .simplifiedChinese: "个性化推荐",
+            .traditionalChinese: "個人化推薦",
+            .english: "Personalized Feed",
+            .japanese: "パーソナライズ"
+        ],
+        "profile.personalization.subtitle": [
+            .simplifiedChinese: "根据收藏与阅读调整首页顺序",
+            .traditionalChinese: "根據收藏與閱讀調整首頁順序",
+            .english: "Reorder the feed from your saves and reading.",
+            .japanese: "お気に入りと読書履歴から並べ替えます。"
+        ],
+        "profile.imageQuality.subtitle": [
+            .simplifiedChinese: "影响阅读与下载的清晰度",
+            .traditionalChinese: "影響閱讀與下載的清晰度",
+            .english: "Affects reading and download quality.",
+            .japanese: "読書とダウンロードの画質に影響します。"
+        ],
+        "profile.contentFilter": [
+            .simplifiedChinese: "内容过滤",
+            .traditionalChinese: "內容過濾",
+            .english: "Content Filtering",
+            .japanese: "コンテンツフィルター"
+        ],
+        "profile.contentFilter.subtitle": [
+            .simplifiedChinese: "管理屏蔽词与必含词",
+            .traditionalChinese: "管理封鎖詞與必含詞",
+            .english: "Manage blocked and required words.",
+            .japanese: "ブロック語と必須語を管理"
+        ],
+        "profile.reading": [
+            .simplifiedChinese: "阅读与外观",
+            .traditionalChinese: "閱讀與外觀",
+            .english: "Reading & Appearance",
+            .japanese: "読書と外観"
+        ],
+        "profile.reading.subtitle": [
+            .simplifiedChinese: "翻页、主题与语言",
+            .traditionalChinese: "翻頁、主題與語言",
+            .english: "Paging direction, theme, and language.",
+            .japanese: "ページ送り、テーマ、言語"
+        ],
+        "profile.logout.confirm.title": [
+            .simplifiedChinese: "退出登录？",
+            .traditionalChinese: "登出？",
+            .english: "Sign out?",
+            .japanese: "ログアウトしますか？"
+        ],
+        "profile.logout.confirm.message": [
+            .simplifiedChinese: "离线漫画与本地设置会保留。",
+            .traditionalChinese: "離線漫畫與本機設定會保留。",
+            .english: "Offline comics and local settings stay on this device.",
+            .japanese: "オフライン漫画とローカル設定は残ります。"
+        ],
+        "chat.history.new": [
+            .simplifiedChinese: "新对话",
+            .traditionalChinese: "新對話",
+            .english: "New Chat",
+            .japanese: "新しいチャット"
+        ],
+        "profile.memory": [
+            .simplifiedChinese: "记忆",
+            .traditionalChinese: "記憶",
+            .english: "Memory",
+            .japanese: "記憶"
+        ],
+        "profile.memory.subtitle": [
+            .simplifiedChinese: "让 AI 更懂你的口味",
+            .traditionalChinese: "讓 AI 更懂你的口味",
+            .english: "Let the AI learn your taste.",
+            .japanese: "AI に好みを学習させる"
+        ],
+        "settings.memory": [
+            .simplifiedChinese: "记忆与推荐",
+            .traditionalChinese: "記憶與推薦",
+            .english: "Memory & Recommendations",
+            .japanese: "記憶とレコメンド"
+        ],
+        "settings.memory.subtitle": [
+            .simplifiedChinese: "画像、口味标签与推荐强度",
+            .traditionalChinese: "畫像、口味標籤與推薦強度",
+            .english: "Portrait, taste tags, and feed strength.",
+            .japanese: "プロフィール、好みタグ、強さ"
+        ],
+        "memory.title": [
+            .simplifiedChinese: "记忆",
+            .traditionalChinese: "記憶",
+            .english: "Memory",
+            .japanese: "記憶"
+        ],
+        "memory.subtitle": [
+            .simplifiedChinese: "由行为信号与 AI 共同维护的口味画像",
+            .traditionalChinese: "由行為訊號與 AI 共同維護的口味畫像",
+            .english: "A taste portrait shaped by behavior and the LLM.",
+            .japanese: "行動と LLM から生まれる好みの輪郭"
+        ],
+        "memory.section.profile": [
+            .simplifiedChinese: "AI 画像",
+            .traditionalChinese: "AI 畫像",
+            .english: "AI Portrait",
+            .japanese: "AI プロフィール"
+        ],
+        "memory.empty": [
+            .simplifiedChinese: "还没有画像",
+            .traditionalChinese: "還沒有畫像",
+            .english: "No portrait yet",
+            .japanese: "まだプロフィールがありません"
+        ],
+        "memory.placeholder": [
+            .simplifiedChinese: "写下你想让推荐记住的口味，比如：喜欢慢节奏的日常、避免血腥题材…",
+            .traditionalChinese: "寫下你想讓推薦記住的口味，例如：喜歡慢節奏的日常、避免血腥題材…",
+            .english: "Write what the feed should remember, e.g. slow slice-of-life, no gore…",
+            .japanese: "覚えておいてほしい好みを書く（例：ゆったりした日常、グロは避ける…）"
+        ],
+        "memory.empty.subtitle": [
+            .simplifiedChinese: "先逛逛首页、收藏几部漫画，再让 AI 总结你的口味。",
+            .traditionalChinese: "先逛逛首頁、收藏幾部漫畫，再讓 AI 總結你的口味。",
+            .english: "Browse the feed and save a few comics, then let the LLM summarize your taste.",
+            .japanese: "フィードを見て漫画を保存してから、AI にまとめてもらいましょう。"
+        ],
+        "memory.generate": [
+            .simplifiedChinese: "用 AI 生成画像",
+            .traditionalChinese: "用 AI 生成畫像",
+            .english: "Generate with AI",
+            .japanese: "AI で生成"
+        ],
+        "memory.regenerate": [
+            .simplifiedChinese: "重新生成",
+            .traditionalChinese: "重新生成",
+            .english: "Regenerate",
+            .japanese: "再生成"
+        ],
+        "memory.generating": [
+            .simplifiedChinese: "正在整理你的口味…",
+            .traditionalChinese: "正在整理你的口味…",
+            .english: "Reading your taste…",
+            .japanese: "好みを整理しています…"
+        ],
+        "memory.save": [
+            .simplifiedChinese: "保存修改",
+            .traditionalChinese: "儲存修改",
+            .english: "Save Changes",
+            .japanese: "変更を保存"
+        ],
+        "memory.saved": [
+            .simplifiedChinese: "已保存",
+            .traditionalChinese: "已儲存",
+            .english: "Saved",
+            .japanese: "保存しました"
+        ],
+        "memory.disclaimer": [
+            .simplifiedChinese: "生成时会把行为摘要发送到你配置的模型服务；画像只保存在本机。",
+            .traditionalChinese: "生成時會把行為摘要傳送到你設定的模型服務；畫像只保存在本機。",
+            .english: "Generation sends a behavior digest to your configured model. The portrait stays on this device.",
+            .japanese: "生成時は行動サマリーのみ設定済みモデルへ送信され、プロフィールは端末に保存されます。"
+        ],
+        "memory.section.tags": [
+            .simplifiedChinese: "口味标签",
+            .traditionalChinese: "口味標籤",
+            .english: "Taste Tags",
+            .japanese: "好みのタグ"
+        ],
+        "memory.tags.liked": [
+            .simplifiedChinese: "喜欢",
+            .traditionalChinese: "喜歡",
+            .english: "Liked",
+            .japanese: "好き"
+        ],
+        "memory.tags.disliked": [
+            .simplifiedChinese: "不想看",
+            .traditionalChinese: "不想看",
+            .english: "Not for me",
+            .japanese: "苦手"
+        ],
+        "memory.tags.add": [
+            .simplifiedChinese: "添加标签",
+            .traditionalChinese: "新增標籤",
+            .english: "Add a tag",
+            .japanese: "タグを追加"
+        ],
+        "memory.tags.placeholder": [
+            .simplifiedChinese: "输入标签",
+            .traditionalChinese: "輸入標籤",
+            .english: "Tag name",
+            .japanese: "タグ名"
+        ],
+        "memory.section.strength": [
+            .simplifiedChinese: "推荐强度",
+            .traditionalChinese: "推薦強度",
+            .english: "Recommendation Strength",
+            .japanese: "レコメンドの強さ"
+        ],
+        "memory.strength.subtitle": [
+            .simplifiedChinese: "越高越跟随记忆，越低越接近原始榜单。",
+            .traditionalChinese: "越高越跟隨記憶，越低越接近原始榜單。",
+            .english: "Higher follows memory more; lower stays closer to the original chart.",
+            .japanese: "高いほど記憶に従い、低いほど元のランキングに近づきます。"
+        ],
+        "memory.section.signals": [
+            .simplifiedChinese: "行为信号",
+            .traditionalChinese: "行為訊號",
+            .english: "Behavior Signals",
+            .japanese: "行動シグナル"
+        ],
+        "memory.signals.opens": [
+            .simplifiedChinese: "打开",
+            .traditionalChinese: "開啟",
+            .english: "Opens",
+            .japanese: "開封"
+        ],
+        "memory.signals.favorites": [
+            .simplifiedChinese: "收藏",
+            .traditionalChinese: "收藏",
+            .english: "Saves",
+            .japanese: "保存"
+        ],
+        "memory.signals.likes": [
+            .simplifiedChinese: "点赞",
+            .traditionalChinese: "按讚",
+            .english: "Likes",
+            .japanese: "いいね"
+        ],
+        "memory.signals.reads": [
+            .simplifiedChinese: "阅读",
+            .traditionalChinese: "閱讀",
+            .english: "Reads",
+            .japanese: "読書"
+        ],
+        "memory.signals.skips": [
+            .simplifiedChinese: "跳过",
+            .traditionalChinese: "跳過",
+            .english: "Skips",
+            .japanese: "スキップ"
+        ],
+        "memory.signals.topTags": [
+            .simplifiedChinese: "最常出现的标签",
+            .traditionalChinese: "最常出現的標籤",
+            .english: "Strongest tags",
+            .japanese: "最も強いタグ"
+        ],
+        "memory.signals.empty": [
+            .simplifiedChinese: "还没有行为数据，去首页刷一刷吧。",
+            .traditionalChinese: "還沒有行為資料，去首頁刷一刷吧。",
+            .english: "No signals yet — spend a minute in the feed.",
+            .japanese: "まだデータがありません。フィードを見てみましょう。"
+        ],
+        "memory.reset": [
+            .simplifiedChinese: "重置记忆",
+            .traditionalChinese: "重置記憶",
+            .english: "Reset Memory",
+            .japanese: "記憶をリセット"
+        ],
+        "memory.reset.confirm": [
+            .simplifiedChinese: "会清除标签权重与 AI 画像，收藏本身不受影响。",
+            .traditionalChinese: "會清除標籤權重與 AI 畫像，收藏本身不受影響。",
+            .english: "Clears tag weights and the AI portrait. Your saved comics stay.",
+            .japanese: "タグの重みと AI プロフィールを消去します。保存した漫画は残ります。"
+        ],
+        "memory.error.config": [
+            .simplifiedChinese: "请先在设置里配置模型与 API Key。",
+            .traditionalChinese: "請先在設定裡設定模型與 API Key。",
+            .english: "Configure a model and API key in Settings first.",
+            .japanese: "先に設定でモデルと API キーを設定してください。"
+        ],
+        "memory.error.generate": [
+            .simplifiedChinese: "生成失败，请稍后重试。",
+            .traditionalChinese: "生成失敗，請稍後再試。",
+            .english: "Generation failed. Try again.",
+            .japanese: "生成に失敗しました。もう一度お試しください。"
+        ],
+        "memory.updated": [
+            .simplifiedChinese: "更新于 %@",
+            .traditionalChinese: "更新於 %@",
+            .english: "Updated %@",
+            .japanese: "%@ に更新"
+        ],
+        "memory.source.ai": [
+            .simplifiedChinese: "AI 生成",
+            .traditionalChinese: "AI 生成",
+            .english: "AI generated",
+            .japanese: "AI 生成"
+        ],
+        "memory.source.manual": [
+            .simplifiedChinese: "手动编辑",
+            .traditionalChinese: "手動編輯",
+            .english: "Edited by you",
+            .japanese: "手動編集"
         ],
         "theme.system": [
             .simplifiedChinese: "跟随系统",

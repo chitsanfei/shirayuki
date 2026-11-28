@@ -4,6 +4,22 @@ import SwiftUI
 struct CategoriesView: View {
     @StateObject private var viewModel = CategoriesViewModel()
     @ObservedObject private var localization = AppLocalization.shared
+    @EnvironmentObject private var navigation: AppNavigationCoordinator
+    @Environment(\.dismiss) private var dismiss
+
+    private let pageContext: AgentPageContext
+    private let showsCloseButton: Bool
+
+    init(
+        pageContext: AgentPageContext = .nonSettingsSheet(
+            parent: .tab(AppTab.home.rawValue),
+            kind: "categories"
+        ),
+        showsCloseButton: Bool = false
+    ) {
+        self.pageContext = pageContext
+        self.showsCloseButton = showsCloseButton
+    }
     
     private let columns = [
         GridItem(.adaptive(minimum: 108, maximum: 150), spacing: 12)
@@ -39,6 +55,13 @@ struct CategoriesView: View {
             #if os(iOS)
             .navigationBarTitleDisplayMode(.large)
             #endif
+            .toolbar {
+                if showsCloseButton {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(localization.text("common.close")) { dismiss() }
+                    }
+                }
+            }
             .refreshable {
                 await viewModel.loadCategories()
             }
@@ -47,6 +70,7 @@ struct CategoriesView: View {
                 await viewModel.loadCategories()
             }
         }
+        .agentPageContext(pageContext)
     }
     
     private var contentEmptyState: some View {

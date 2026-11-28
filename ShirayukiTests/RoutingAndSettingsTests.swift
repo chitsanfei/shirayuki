@@ -24,7 +24,7 @@ final class RoutingAndSettingsTests: XCTestCase {
         let info: [String: Any] = [
             "CFBundleIdentifier": "shizukuworld.shirayuki.tests",
             "CFBundlePackageType": "BND",
-            "CFBundleShortVersionString": "0.0.4"
+            "CFBundleShortVersionString": "0.1.0"
         ]
         let infoData = try PropertyListSerialization.data(
             fromPropertyList: info,
@@ -37,8 +37,8 @@ final class RoutingAndSettingsTests: XCTestCase {
             bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         )
 
-        XCTAssertEqual(injectedVersion, "0.0.4")
-        XCTAssertEqual(SettingsViewModel.displayVersion(in: bundle), "v0.0.4")
+        XCTAssertEqual(injectedVersion, "0.1.0")
+        XCTAssertEqual(SettingsViewModel.displayVersion(in: bundle), "v0.1.0")
     }
 
     @MainActor

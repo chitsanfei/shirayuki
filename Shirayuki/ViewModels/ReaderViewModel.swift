@@ -37,6 +37,19 @@ final class ReaderViewModel: ObservableViewModel {
         }
     }
 
+    private var didRecordMemorySignal = false
+
+    /// Sends one reading signal per reader session to the on-device memory.
+    func recordMemorySignalIfNeeded() {
+        guard !didRecordMemorySignal else { return }
+        didRecordMemorySignal = true
+        FeedPreferenceStore.shared.recordTagSignal(
+            .read,
+            tags: comic.tags + comic.categories,
+            weight: 2.2
+        )
+    }
+
     /// Applies a user-driven page change without scheduling another programmatic scroll.
     func applyUserScrollPage(_ index: Int) {
         guard !images.isEmpty else { return }

@@ -181,6 +181,9 @@ struct ComicsBrowserView: View {
         }
         .navigationTitle(source.title)
         #if os(iOS)
+        .toolbar(.visible, for: .navigationBar)
+        #endif
+        #if os(iOS)
         .navigationBarTitleDisplayMode(.large)
         #endif
         .navigationDestination(item: $selectedComicId) { comicId in

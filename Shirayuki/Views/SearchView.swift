@@ -2,12 +2,28 @@ import SwiftUI
 
 /// Presents comic search, suggestions, history, filters, and results.
 struct SearchView: View {
-    @StateObject private var viewModel = SearchViewModel()
+    @StateObject private var viewModel: SearchViewModel
     @ObservedObject private var localization = AppLocalization.shared
     @EnvironmentObject private var navigation: AppNavigationCoordinator
     @EnvironmentObject private var blockedWords: UserDefaultsBlockedWordRepository
+    @Environment(\.dismiss) private var dismiss
     @State private var selectedComicId: String?
     @State private var showFilters = false
+
+    private let pageContext: AgentPageContext
+    private let showsCloseButton: Bool
+
+    init(
+        pageContext: AgentPageContext = .nonSettingsSheet(
+            parent: .tab(AppTab.home.rawValue),
+            kind: "search"
+        ),
+        showsCloseButton: Bool = false
+    ) {
+        self.pageContext = pageContext
+        self.showsCloseButton = showsCloseButton
+        _viewModel = StateObject(wrappedValue: SearchViewModel())
+    }
     
     var body: some View {
         NavigationStack {
@@ -32,6 +48,13 @@ struct SearchView: View {
             #if os(iOS)
             .navigationBarTitleDisplayMode(.large)
             #endif
+            .toolbar {
+                if showsCloseButton {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(localization.text("common.close")) { dismiss() }
+                    }
+                }
+            }
             .navigationDestination(item: $selectedComicId) { comicId in
                 ComicDetailView(comicId: comicId)
             }
@@ -39,7 +62,7 @@ struct SearchView: View {
                 SearchFiltersSheet(viewModel: viewModel)
                     .agentSurfaceHost(
                         context: .nonSettingsSheet(
-                            parent: .tab(AppTab.search.rawValue),
+                            parent: pageContext,
                             kind: "searchFilters"
                         )
                     )
@@ -49,10 +72,13 @@ struct SearchView: View {
                 await viewModel.loadHotKeywords()
             }
         }
-        .agentPageContext(.tab(AppTab.search.rawValue))
+        .agentPageContext(pageContext)
         .onChange(of: navigation.pendingComicID) { _, _ in
-            guard navigation.currentContext == .tab(AppTab.search.rawValue),
+            guard navigation.currentContext == pageContext,
                   let comicID = navigation.consumePendingComic() else { return }
+            if let comic = viewModel.results.first(where: { $0.id == comicID }) {
+                FeedPreferenceStore.shared.record(.searchOpen, comic: comic)
+            }
             selectedComicId = comicID
         }
         .onChange(of: blockedWords.currentSnapshot.revision) { _, revision in
@@ -198,6 +224,7 @@ struct SearchView: View {
                     SearchComicCard(comic: comic)
                         .contentShape(Rectangle())
                         .onTapGesture {
+                            FeedPreferenceStore.shared.record(.searchOpen, comic: comic)
                             selectedComicId = comic.id
                         }
                         .onAppear {

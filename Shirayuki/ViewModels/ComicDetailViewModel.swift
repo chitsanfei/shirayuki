@@ -79,6 +79,13 @@ final class ComicDetailViewModel: ObservableViewModel {
         do {
             _ = try await PicaAPIService.shared.likeComic(id: comicId)
             isLiked.toggle()
+            let tags = memoryTags
+            FeedPreferenceStore.shared.recordTagSignal(
+                .like,
+                tags: tags,
+                weight: isLiked ? 2 : -0.6,
+                count: isLiked
+            )
         } catch {
             handleError(error)
         }
@@ -88,9 +95,19 @@ final class ComicDetailViewModel: ObservableViewModel {
         do {
             _ = try await PicaAPIService.shared.favoriteComic(id: comicId)
             isFavorited.toggle()
+            if isFavorited {
+                FeedPreferenceStore.shared.markFavorite(comicID: comicId, tags: memoryTags)
+            } else {
+                FeedPreferenceStore.shared.markUnfavorite(comicID: comicId, tags: memoryTags)
+            }
         } catch {
             handleError(error)
         }
+    }
+
+    private var memoryTags: [String] {
+        guard let comic else { return [] }
+        return comic.tags + comic.categories
     }
 
     func refreshOfflineRecord() async {

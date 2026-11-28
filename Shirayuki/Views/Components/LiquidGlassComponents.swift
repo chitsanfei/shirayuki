@@ -285,3 +285,205 @@ struct MenuTile: View {
         .buttonStyle(.plain)
     }
 }
+
+// MARK: - Liquid Glass Surfaces
+
+/// Soft, content-first background used by the tab surfaces.
+struct AppGlassBackdrop: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        ZStack {
+            baseColor
+            LinearGradient(
+                colors: [
+                    Color.accentColor.opacity(colorScheme == .dark ? 0.30 : 0.18),
+                    Color.clear
+                ],
+                startPoint: .topLeading,
+                endPoint: .center
+            )
+            RadialGradient(
+                colors: [
+                    Color(red: 0.98, green: 0.55, blue: 0.72).opacity(colorScheme == .dark ? 0.20 : 0.16),
+                    Color.clear
+                ],
+                center: .topTrailing,
+                startRadius: 10,
+                endRadius: 420
+            )
+            RadialGradient(
+                colors: [
+                    Color(red: 0.44, green: 0.72, blue: 1.0).opacity(colorScheme == .dark ? 0.18 : 0.13),
+                    Color.clear
+                ],
+                center: .bottomLeading,
+                startRadius: 20,
+                endRadius: 460
+            )
+        }
+        .ignoresSafeArea()
+    }
+
+    private var baseColor: Color {
+        #if canImport(UIKit)
+        Color(uiColor: .systemBackground)
+        #elseif canImport(AppKit)
+        Color(nsColor: .windowBackgroundColor)
+        #else
+        Color.white
+        #endif
+    }
+}
+
+/// Grouped glass card with a soft specular edge.
+struct GlassCard<Content: View>: View {
+    var cornerRadius: CGFloat = 26
+    var padding: CGFloat = 18
+    var content: Content
+    @Environment(\.colorScheme) private var colorScheme
+
+    init(
+        cornerRadius: CGFloat = 26,
+        padding: CGFloat = 18,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.cornerRadius = cornerRadius
+        self.padding = padding
+        self.content = content()
+    }
+
+    var body: some View {
+        content
+            .padding(padding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(.ultraThinMaterial)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: [
+                                        Color.white.opacity(colorScheme == .dark ? 0.07 : 0.22),
+                                        Color.white.opacity(0.01)
+                                    ],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                    }
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .stroke(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(colorScheme == .dark ? 0.20 : 0.55),
+                                Color.white.opacity(0.06)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 0.8
+                    )
+            }
+            .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.28 : 0.08), radius: 18, x: 0, y: 8)
+    }
+}
+
+/// Circular glass control used over immersive imagery.
+struct GlassIconButton: View {
+    let systemImage: String
+    var size: CGFloat = 44
+    var tint: Color = .primary
+    var badge: String?
+    var action: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                Circle()
+                    .fill(.ultraThinMaterial)
+                    .overlay {
+                        Circle()
+                            .fill(Color.white.opacity(colorScheme == .dark ? 0.08 : 0.18))
+                    }
+                    .overlay {
+                        Circle()
+                            .stroke(Color.white.opacity(colorScheme == .dark ? 0.22 : 0.55), lineWidth: 0.8)
+                    }
+                Image(systemName: systemImage)
+                    .font(.system(size: size * 0.38, weight: .semibold))
+                    .foregroundStyle(tint)
+                if let badge {
+                    Text(badge)
+                        .font(.system(size: 9, weight: .bold, design: .rounded))
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .offset(y: size * 0.34)
+                }
+            }
+            .frame(width: size, height: size)
+            .shadow(color: .black.opacity(0.18), radius: 10, x: 0, y: 5)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Capsule glass button with an icon and label.
+struct GlassCapsuleButton: View {
+    let title: String
+    var systemImage: String?
+    var isProminent: Bool = false
+    var action: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 7) {
+                if let systemImage {
+                    Image(systemName: systemImage)
+                        .font(.system(size: 14, weight: .semibold))
+                }
+                Text(title)
+                    .font(.system(size: 14.5, weight: .semibold, design: .rounded))
+            }
+            .foregroundStyle(isProminent ? Color.white : Color.primary)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 11)
+            .background {
+                if isProminent {
+                    Capsule(style: .continuous)
+                        .fill(Color.accentColor)
+                        .overlay {
+                            Capsule(style: .continuous)
+                                .fill(
+                                    LinearGradient(
+                                        colors: [Color.white.opacity(0.22), Color.clear],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    )
+                                )
+                        }
+                } else {
+                    Capsule(style: .continuous)
+                        .fill(.ultraThinMaterial)
+                        .overlay {
+                            Capsule(style: .continuous)
+                                .fill(Color.white.opacity(colorScheme == .dark ? 0.07 : 0.16))
+                        }
+                }
+            }
+            .overlay {
+                Capsule(style: .continuous)
+                    .stroke(Color.white.opacity(isProminent ? 0.24 : (colorScheme == .dark ? 0.18 : 0.42)), lineWidth: 0.8)
+            }
+            .shadow(color: .black.opacity(0.12), radius: 8, x: 0, y: 4)
+        }
+        .buttonStyle(.plain)
+    }
+}

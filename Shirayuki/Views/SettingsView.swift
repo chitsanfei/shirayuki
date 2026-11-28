@@ -196,6 +196,9 @@ struct BlockedWordsSettingsView: View {
         }
         .navigationTitle(localization.text("settings.contentFilter"))
         #if os(iOS)
+        .toolbar(.visible, for: .navigationBar)
+        #endif
+        #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .alert(
@@ -225,6 +228,9 @@ struct BlockedWordsSettingsView: View {
                 secondaryButton: .cancel()
             )
         }
+        .agentPageContext(
+            .nonSettingsSheet(parent: .tab(AppTab.profile.rawValue), kind: "contentFilter")
+        )
     }
 
     private func saveEditor() async {

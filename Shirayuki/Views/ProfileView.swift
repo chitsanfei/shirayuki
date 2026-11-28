@@ -1,188 +1,459 @@
 import SwiftUI
 
-/// Presents account metadata, favorites, notifications, and settings.
+/// The "Mine" surface: account identity, saved content, preferences, memory,
+/// and session controls, all in floating glass groups.
 struct ProfileView: View {
     @StateObject private var viewModel = ProfileViewModel()
     @ObservedObject private var localization = AppLocalization.shared
+    @ObservedObject private var preferences = FeedPreferenceStore.shared
+    @ObservedObject private var memory = UserMemoryStore.shared
+    @ObservedObject private var imageQualityStore = AppImageQualityStore.shared
+    @Environment(\.glassTabBarReservedHeight) private var tabBarReserved
     @State private var showSettings = false
-    
+    @State private var showLogoutConfirmation = false
+    @State private var showMemorySheet = false
+
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 24) {
+                VStack(spacing: 16) {
+                    topBar
+
                     if let user = viewModel.userProfile {
                         profileHeader(user: user)
-                        statsSection(user: user)
+                        statsRow(user: user)
                     } else if viewModel.isLoading {
-                        ProgressView()
-                            .frame(maxWidth: .infinity, minHeight: 220)
-                            .padding(.horizontal, 16)
+                        GlassCard(cornerRadius: 28, padding: 24) {
+                            HStack(spacing: 12) {
+                                ProgressView()
+                                Text(localization.text("startup.loadingProfile"))
+                                    .font(.system(size: 14, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 120)
+                        }
                     } else if let errorMessage = viewModel.errorMessage {
-                        contentErrorState(message: errorMessage)
+                        errorCard(message: errorMessage)
                     }
-                    
-                    favoritesSection
-                    menuSection
+
+                    contentCard
+                    preferencesCard
+                    accountCard
+
+                    Text("Shirayuki \(SettingsViewModel.displayVersion(in: .main))")
+                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                        .foregroundStyle(.tertiary)
+                        .padding(.top, 4)
                 }
-                .padding(.vertical, 16)
-                .padding(.bottom, 120)
+                .padding(.horizontal, 18)
+                .padding(.top, 8)
+                .padding(.bottom, tabBarReserved + 20)
             }
-            .navigationTitle(localization.text("profile.title"))
+            .scrollIndicators(.hidden)
+            .background { AppGlassBackdrop() }
+            .refreshable { await viewModel.loadProfile() }
             #if os(iOS)
-            .navigationBarTitleDisplayMode(.large)
+            .toolbar(.hidden, for: .navigationBar)
             #endif
-            .refreshable {
-                await viewModel.loadProfile()
-            }
-            .sheet(isPresented: $showSettings) {
-                SettingsSheet()
+        }
+        .sheet(isPresented: $showSettings) {
+            SettingsSheet()
+        }
+        .sheet(isPresented: $showMemorySheet) {
+            NavigationStack {
+                MemorySettingsView()
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button(localization.text("common.close")) {
+                                showMemorySheet = false
+                            }
+                        }
+                    }
             }
         }
+        .confirmationDialog(
+            localization.text("profile.logout.confirm.title"),
+            isPresented: $showLogoutConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button(localization.text("profile.logout"), role: .destructive) {
+                viewModel.logout()
+            }
+            Button(localization.text("common.cancel"), role: .cancel) {}
+        } message: {
+            Text(localization.text("profile.logout.confirm.message"))
+        }
+        .agentPageContext(.tab(AppTab.profile.rawValue))
         .task {
             guard viewModel.userProfile == nil else { return }
             await viewModel.loadProfile()
         }
     }
-    
+
+    // MARK: - Header
+
+    private var topBar: some View {
+        HStack(spacing: 10) {
+            Text(localization.text("tab.profile"))
+                .font(.system(size: 30, weight: .bold, design: .rounded))
+
+            Spacer()
+
+            GlassIconButton(systemImage: "brain.head.profile", size: 40) {
+                openMemory()
+            }
+            .accessibilityLabel(localization.text("memory.title"))
+
+            GlassIconButton(systemImage: "gearshape", size: 40) {
+                showSettings = true
+            }
+            .accessibilityLabel(localization.text("profile.settings"))
+        }
+        .padding(.top, 2)
+    }
+
     private func profileHeader(user: UserProfileResponse) -> some View {
-        ZStack(alignment: .topLeading) {
-            if let avatarURL = user.avatar?.url {
+        ZStack(alignment: .bottomLeading) {
+            if let avatarURL = user.avatar?.url, !avatarURL.isEmpty {
                 ComicCoverImage(url: avatarURL)
-                    .aspectRatio(contentMode: .fill)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .blur(radius: 20)
-                    .overlay(Color.black.opacity(0.3))
+                    .blur(radius: 22)
+                    .opacity(0.65)
             } else {
                 LinearGradient(
-                    colors: [Color.accentColor.opacity(0.4), Color.black],
+                    colors: [
+                        Color.accentColor.opacity(0.55),
+                        Color(red: 0.55, green: 0.30, blue: 0.62).opacity(0.6)
+                    ],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )
             }
-            
+
             LinearGradient(
-                colors: [.clear, Color.black.opacity(0.7)],
+                colors: [Color.black.opacity(0.08), Color.black.opacity(0.72)],
                 startPoint: .top,
                 endPoint: .bottom
             )
-            
-            HStack(alignment: .center, spacing: 16) {
+
+            HStack(alignment: .center, spacing: 15) {
                 avatarView(user: user)
-                
-                VStack(alignment: .leading, spacing: 6) {
+
+                VStack(alignment: .leading, spacing: 5) {
                     Text(user.name.isEmpty ? localization.text("profile.unnamed") : user.name)
-                        .font(.system(size: 30, weight: .bold))
+                        .font(.system(size: 27, weight: .bold, design: .rounded))
                         .foregroundStyle(.white)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.72)
-                    
+                        .minimumScaleFactor(0.7)
+
                     Text(localization.text("profile.levelExp", user.level, user.exp))
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.82))
-                    
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.92))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3.5)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .overlay {
+                            Capsule().stroke(Color.white.opacity(0.22), lineWidth: 0.6)
+                        }
+
                     if !user.slogan.isEmpty {
                         Text(user.slogan)
-                            .font(.system(size: 13))
-                            .foregroundStyle(.white.opacity(0.72))
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(.white.opacity(0.76))
                             .lineLimit(2)
                     }
                 }
-                
+
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 24)
-            .padding(.top, 132)
+            .padding(.horizontal, 20)
+            .padding(.bottom, 18)
         }
-        .frame(height: 260)
+        .frame(height: 196)
         .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-        .padding(.horizontal, 16)
+        .overlay {
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .stroke(Color.white.opacity(0.16), lineWidth: 0.8)
+        }
+        .shadow(color: .black.opacity(0.16), radius: 18, y: 8)
     }
-    
+
     private func avatarView(user: UserProfileResponse) -> some View {
         Group {
-            if let avatarURL = user.avatar?.url {
+            if let avatarURL = user.avatar?.url, !avatarURL.isEmpty {
                 ComicCoverImage(url: avatarURL)
-                    .aspectRatio(contentMode: .fill)
             } else {
                 ZStack {
-                    Circle()
-                        .fill(Color.white.opacity(0.14))
+                    Circle().fill(.ultraThinMaterial)
                     Text(String((user.name.isEmpty ? "U" : user.name).prefix(1)))
-                        .font(.system(size: 26, weight: .bold))
+                        .font(.system(size: 27, weight: .bold, design: .rounded))
                         .foregroundStyle(.white)
                 }
             }
         }
-        .frame(width: 76, height: 76)
-        .background(Circle().fill(Color.white.opacity(0.12)))
+        .frame(width: 78, height: 78)
         .clipShape(Circle())
-        .overlay(
-            Circle()
-                .stroke(Color.white.opacity(0.2), lineWidth: 1)
-        )
-    }
-    
-    private func statsSection(user: UserProfileResponse) -> some View {
-        HStack(spacing: 0) {
-            StatItem(value: "\(user.exp)", label: localization.text("profile.stats.exp"))
-            Divider().frame(height: 42)
-            StatItem(value: "\(user.comicsUploaded)", label: localization.text("profile.stats.upload"))
-            Divider().frame(height: 42)
-            StatItem(value: favoriteStatValue, label: localization.text("profile.stats.favorites"))
+        .overlay {
+            Circle().stroke(Color.white.opacity(0.55), lineWidth: 1.2)
         }
-        .padding(.vertical, 16)
-        .background(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(Color.secondary.opacity(0.08))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .stroke(Color.white.opacity(0.06), lineWidth: 1)
-        )
-        .padding(.horizontal, 16)
+        .shadow(color: .black.opacity(0.22), radius: 10, y: 4)
     }
-    
-    private var favoritesSection: some View {
-        SettingsBlock(title: localization.text("profile.section.content")) {
-            NavigationLink(destination: ComicsBrowserView(source: .favorites)) {
-                HStack(spacing: 12) {
-                    Image(systemName: "heart.text.square.fill")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(.pink)
-                        .frame(width: 32, height: 32)
-                        .background(Color.pink.opacity(0.12))
-                        .clipShape(Circle())
 
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(localization.text("profile.favorites.entry"))
-                            .font(.system(size: 16, weight: .medium))
-                            .foregroundStyle(.primary)
-                        Text(favoriteSubtitle)
-                            .font(.system(size: 13))
-                            .foregroundStyle(.secondary)
-                    }
+    private func statsRow(user: UserProfileResponse) -> some View {
+        HStack(spacing: 10) {
+            statTile(value: "\(user.exp)", label: localization.text("profile.stats.exp"), icon: "bolt.fill")
+            statTile(value: "\(user.comicsUploaded)", label: localization.text("profile.stats.upload"), icon: "square.and.arrow.up.fill")
+            statTile(value: favoriteStatValue, label: localization.text("profile.stats.favorites"), icon: "heart.fill")
+        }
+    }
 
-                    Spacer()
+    private func statTile(value: String, label: String, icon: String) -> some View {
+        VStack(spacing: 5) {
+            Image(systemName: icon)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Color.accentColor)
+            Text(value)
+                .font(.system(size: 20, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            Text(label)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 13)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(Color.white.opacity(0.18), lineWidth: 0.8)
+        }
+    }
 
-                    Text(localization.text("profile.favorites.browse"))
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Color.accentColor)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(Color.accentColor.opacity(0.12))
-                        .clipShape(Capsule())
+    // MARK: - Sections
 
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.tertiary)
+    private var contentCard: some View {
+        GlassCard(cornerRadius: 24, padding: 4) {
+            VStack(spacing: 0) {
+                NavigationLink {
+                    ComicsBrowserView(source: .favorites)
+                } label: {
+                    ProfileRowLabel(
+                        icon: "heart.text.square.fill",
+                        tint: .pink,
+                        title: localization.text("profile.favorites.entry"),
+                        subtitle: favoriteSubtitle,
+                        trailingText: favoriteStatValue
+                    )
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
+                .buttonStyle(.plain)
+
+                rowDivider
+
+                NavigationLink {
+                    OfflineComicsView()
+                } label: {
+                    ProfileRowLabel(
+                        icon: "arrow.down.circle.fill",
+                        tint: .blue,
+                        title: localization.text("profile.offline"),
+                        subtitle: localization.text("profile.offline.subtitle")
+                    )
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
         }
-        .padding(.horizontal, 16)
     }
+
+    private var preferencesCard: some View {
+        GlassCard(cornerRadius: 24, padding: 4) {
+            VStack(spacing: 0) {
+                NavigationLink {
+                    MemorySettingsView()
+                } label: {
+                    ProfileRowLabel(
+                        icon: "brain.head.profile",
+                        tint: Color.accentColor,
+                        title: localization.text("profile.memory"),
+                        subtitle: memorySubtitle,
+                        trailingText: memory.hasProfile ? "AI" : nil
+                    )
+                }
+                .buttonStyle(.plain)
+
+                rowDivider
+
+                HStack(spacing: 12) {
+                    rowIcon("sparkles", tint: Color.accentColor)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(localization.text("profile.personalization"))
+                            .font(.system(size: 15, weight: .medium))
+                        Text(localization.text("profile.personalization.subtitle"))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
+                    Spacer(minLength: 8)
+                    Toggle("", isOn: $preferences.isPersonalizationEnabled)
+                        .labelsHidden()
+                        .tint(Color.accentColor)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 11)
+
+                rowDivider
+
+                Menu {
+                    ForEach(AppImageQuality.allCases) { quality in
+                        Button {
+                            imageQualityStore.setImageQuality(quality)
+                        } label: {
+                            if imageQualityStore.imageQuality == quality {
+                                Label(quality.displayName, systemImage: "checkmark")
+                            } else {
+                                Text(quality.displayName)
+                            }
+                        }
+                    }
+                } label: {
+                    ProfileRowLabel(
+                        icon: "photo.stack",
+                        tint: .orange,
+                        title: localization.text("settings.imageQuality"),
+                        subtitle: localization.text("profile.imageQuality.subtitle"),
+                        trailingText: imageQualityStore.imageQuality.displayName,
+                        showsChevron: false
+                    )
+                }
+                .buttonStyle(.plain)
+
+                rowDivider
+
+                NavigationLink {
+                    BlockedWordsSettingsView()
+                } label: {
+                    ProfileRowLabel(
+                        icon: "hand.raised.fill",
+                        tint: .green,
+                        title: localization.text("profile.contentFilter"),
+                        subtitle: localization.text("profile.contentFilter.subtitle")
+                    )
+                }
+                .buttonStyle(.plain)
+
+                rowDivider
+
+                Button {
+                    showSettings = true
+                } label: {
+                    ProfileRowLabel(
+                        icon: "book.pages.fill",
+                        tint: .indigo,
+                        title: localization.text("profile.reading"),
+                        subtitle: localization.text("profile.reading.subtitle")
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var accountCard: some View {
+        GlassCard(cornerRadius: 24, padding: 4) {
+            VStack(spacing: 0) {
+                if let user = viewModel.userProfile {
+                    Button {
+                        Task { await viewModel.punchIn() }
+                    } label: {
+                        ProfileRowLabel(
+                            icon: user.isPunched ? "checkmark.seal.fill" : "calendar.badge.plus",
+                            tint: user.isPunched ? .green : Color.accentColor,
+                            title: user.isPunched
+                                ? localization.text("profile.punch.done")
+                                : localization.text("profile.punch.action"),
+                            subtitle: user.isPunched
+                                ? localization.text("profile.punch.done.subtitle")
+                                : localization.text("profile.punch.action.subtitle"),
+                            showsChevron: false
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(user.isPunched)
+
+                    rowDivider
+                }
+
+                Button {
+                    showSettings = true
+                } label: {
+                    ProfileRowLabel(
+                        icon: "gearshape.fill",
+                        tint: .gray,
+                        title: localization.text("profile.settings"),
+                        subtitle: localization.text("profile.settings.subtitle")
+                    )
+                }
+                .buttonStyle(.plain)
+
+                rowDivider
+
+                Button {
+                    showLogoutConfirmation = true
+                } label: {
+                    HStack(spacing: 12) {
+                        rowIcon("arrow.right.square.fill", tint: .red)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(localization.text("profile.logout"))
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(.red)
+                            Text(localization.text("profile.logout.subtitle"))
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 12)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var rowDivider: some View {
+        Divider()
+            .opacity(0.5)
+            .padding(.leading, 56)
+    }
+
+    private func rowIcon(_ systemImage: String, tint: Color) -> some View {
+        Image(systemName: systemImage)
+            .font(.system(size: 16, weight: .semibold))
+            .foregroundStyle(tint)
+            .frame(width: 32, height: 32)
+            .background(tint.opacity(0.12), in: Circle())
+    }
+
+    private func errorCard(message: String) -> some View {
+        GlassCard(cornerRadius: 26, padding: 22) {
+            VStack(spacing: 10) {
+                Image(systemName: "person.crop.circle.badge.exclamationmark")
+                    .font(.system(size: 32))
+                    .foregroundStyle(.orange)
+                Text(message)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                Button(localization.text("common.reload")) {
+                    Task { await viewModel.loadProfile() }
+                }
+                .buttonStyle(.borderedProminent)
+            }
+            .frame(maxWidth: .infinity, minHeight: 120)
+        }
+    }
+
+    // MARK: - Values & actions
 
     private var favoriteStatValue: String {
         guard let total = viewModel.favoriteTotalCount else { return "—" }
@@ -199,87 +470,67 @@ struct ProfileView: View {
         return localization.text("profile.favorites.syncedCount", total)
     }
 
-    private var menuSection: some View {
-        SettingsBlock(title: localization.text("profile.section.features")) {
-            if let user = viewModel.userProfile {
-                MenuTile(
-                    icon: user.isPunched ? "checkmark.seal.fill" : "calendar.badge.plus",
-                    title: user.isPunched ? localization.text("profile.punch.done") : localization.text("profile.punch.action"),
-                    subtitle: user.isPunched ? localization.text("profile.punch.done.subtitle") : localization.text("profile.punch.action.subtitle")
-                ) {
-                    Task {
-                        await viewModel.punchIn()
-                    }
-                }
-                Divider().padding(.leading, 60)
+    private var memorySubtitle: String {
+        guard let profile = memory.profile,
+              !profile.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return localization.text("profile.memory.subtitle")
+        }
+        return profile.summary
+    }
+
+    private func openMemory() {
+        // NavigationLink is the primary path; the header shortcut presents the
+        // same surface in a sheet so it stays one tap away.
+        showMemorySheet = true
+    }
+}
+
+/// Shared row chrome for the profile cards.
+private struct ProfileRowLabel: View {
+    let icon: String
+    var tint: Color = .accentColor
+    let title: String
+    let subtitle: String
+    var trailingText: String?
+    var showsChevron: Bool = true
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: 32, height: 32)
+                .background(tint.opacity(0.12), in: Circle())
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(.primary)
+                Text(subtitle)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
             }
 
-            NavigationLink {
-                OfflineComicsView()
-            } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: "arrow.down.circle.fill")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(Color.accentColor)
-                        .frame(width: 32, height: 32)
-                        .background(Color.accentColor.opacity(0.1))
-                        .clipShape(Circle())
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(localization.text("profile.offline"))
-                            .font(.system(size: 16, weight: .medium))
-                            .foregroundStyle(.primary)
-                        Text(localization.text("profile.offline.subtitle"))
-                            .font(.system(size: 13))
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.tertiary)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
+            Spacer(minLength: 8)
+
+            if let trailingText {
+                Text(trailingText)
+                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
-            .buttonStyle(.plain)
-            Divider().padding(.leading, 60)
-            
-            MenuTile(
-                icon: "gearshape.fill",
-                title: localization.text("profile.settings"),
-                subtitle: localization.text("profile.settings.subtitle")
-            ) {
-                showSettings = true
-            }
-            Divider().padding(.leading, 60)
-            MenuTile(
-                icon: "arrow.right.square.fill",
-                title: localization.text("profile.logout"),
-                subtitle: localization.text("profile.logout.subtitle")
-            ) {
-                viewModel.logout()
+
+            if showsChevron {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.tertiary)
             }
         }
-        .padding(.horizontal, 16)
-    }
-    
-    private func contentErrorState(message: String) -> some View {
-        VStack(spacing: 12) {
-            Image(systemName: "person.crop.circle.badge.exclamationmark")
-                .font(.system(size: 40))
-                .foregroundStyle(.orange)
-            Text(message)
-                .font(.system(size: 14))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-            Button(localization.text("common.reload")) {
-                Task {
-                    await viewModel.loadProfile()
-                }
-            }
-            .buttonStyle(.borderedProminent)
-        }
-        .frame(maxWidth: .infinity, minHeight: 220)
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 11)
+        .contentShape(Rectangle())
     }
 }
 
@@ -321,6 +572,17 @@ struct SettingsSheet: View {
                         )
                     }
                     .accessibilityIdentifier("agentSettingsLink")
+
+                    NavigationLink {
+                        MemorySettingsView()
+                    } label: {
+                        SettingsCategoryRow(
+                            icon: "brain.head.profile",
+                            title: localization.text("settings.memory"),
+                            subtitle: localization.text("settings.memory.subtitle")
+                        )
+                    }
+                    .accessibilityIdentifier("memorySettingsLink")
 
                     NavigationLink {
                         BlockedWordsSettingsView()

@@ -39,6 +39,9 @@ struct OfflineComicsView: View {
         }
         .navigationTitle(localization.text("offline.title"))
         #if os(iOS)
+        .toolbar(.visible, for: .navigationBar)
+        #endif
+        #if os(iOS)
         .navigationBarTitleDisplayMode(.large)
         #endif
         .task { await reload() }

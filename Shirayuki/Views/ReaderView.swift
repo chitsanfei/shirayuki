@@ -79,6 +79,7 @@ struct ReaderView: View {
             .task {
                 agentRuntime.registerReaderSurface(viewModel)
                 viewModel.startInitialLoadIfNeeded()
+                viewModel.recordMemorySignalIfNeeded()
             }
             .onChange(of: scenePhase) { _, phase in
                 switch phase {

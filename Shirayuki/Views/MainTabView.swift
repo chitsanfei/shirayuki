@@ -7,10 +7,11 @@ struct MainTabView: View {
     @EnvironmentObject private var appearance: AppAppearanceStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selectedTab: AppTab = .home
-    
+    @State private var isKeyboardVisible = false
+
     var body: some View {
-        AgentOverlayHost(context: rootContext, isRoot: true) {
-            ZStack {
+        ZStack(alignment: .bottom) {
+            Group {
                 switch appState.startupState {
                 case .loading(let phase):
                     StartupStatusView(phase: phase)
@@ -30,47 +31,68 @@ struct MainTabView: View {
                     .transition(appearance.motionProfile(systemReduceMotion: reduceMotion).sessionTransition)
                 }
             }
-            .animation(
-                appearance.motionProfile(systemReduceMotion: reduceMotion).agentAnimation,
-                value: appState.startupState
-            )
-            .ignoresSafeArea(.keyboard)
-            .onChange(of: navigation.pendingComicID) { _, comicID in
-                guard comicID != nil else { return }
-                switch navigation.currentContext {
-                case .detail:
-                    break
-                case .tab(let value) where value == AppTab.home.rawValue
-                    || value == AppTab.search.rawValue || value.hasPrefix("browser:"):
-                    break
-                default:
-                    selectedTab = .home
-                }
-            }
-            .onChange(of: navigation.pendingReaderRequest) { _, request in
-                guard let request else { return }
-                if case .detail(let comicID) = navigation.currentContext,
-                   comicID == request.comicID {
-                    return
-                }
-                selectedTab = .home
-            }
-            .onChange(of: selectedTab) { _, tab in
-                navigation.setSelectedTab(tab.rawValue)
-                if case .readyAuthenticated = appState.startupState {
-                    navigation.setRootContext(.tab(tab.rawValue))
-                }
-            }
-            .onChange(of: appState.startupState) { _, _ in
-                navigation.setRootContext(rootContext)
-            }
-            .onAppear {
-                navigation.setRootContext(rootContext)
-                if case .tab(let tab) = rootContext {
-                    navigation.setSelectedTab(tab)
-                }
+            .environment(\.glassTabBarReservedHeight, showsTabBar ? GlassTabBarMetrics.reservedHeight : 0)
+
+            if showsTabBar {
+                GlassTabBar(selection: $selectedTab)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .zIndex(2)
+                    .ignoresSafeArea(.keyboard, edges: .bottom)
             }
         }
+        .animation(
+            appearance.motionProfile(systemReduceMotion: reduceMotion).agentAnimation,
+            value: appState.startupState
+        )
+        .animation(.easeOut(duration: 0.20), value: isKeyboardVisible)
+        .animation(.easeOut(duration: 0.22), value: showsTabBar)
+        .observeKeyboardVisibility($isKeyboardVisible)
+        .onAppear {
+            navigation.setRootContext(rootContext)
+            if case .tab(let tab) = rootContext {
+                navigation.setSelectedTab(tab)
+            }
+            consumeRequestedTab()
+        }
+        .onChange(of: selectedTab) { _, tab in
+            navigation.setSelectedTab(tab.rawValue)
+            if case .readyAuthenticated = appState.startupState {
+                navigation.setRootContext(.tab(tab.rawValue))
+            }
+        }
+        .onChange(of: appState.startupState) { _, _ in
+            navigation.setRootContext(rootContext)
+        }
+        .onChange(of: navigation.requestedTab) { _, _ in
+            consumeRequestedTab()
+        }
+        .onChange(of: navigation.pendingComicID) { _, comicID in
+            guard comicID != nil else { return }
+            if selectedTab == .profile {
+                selectedTab = .home
+            }
+        }
+        .onChange(of: navigation.pendingReaderRequest) { _, request in
+            guard request != nil else { return }
+            if selectedTab == .profile {
+                selectedTab = .home
+            }
+        }
+    }
+
+    private var isAuthenticated: Bool {
+        if case .readyAuthenticated = appState.startupState {
+            return true
+        }
+        return false
+    }
+
+    /// The floating bar belongs to the three root tab surfaces only. Pushed
+    /// details, browsers, readers, and sheets get the full screen.
+    private var showsTabBar: Bool {
+        guard isAuthenticated, !isKeyboardVisible else { return false }
+        guard case .tab(let rawValue) = navigation.currentContext else { return false }
+        return AppTab(rawValue: rawValue) != nil
     }
 
     private var rootContext: AgentPageContext {
@@ -83,28 +105,22 @@ struct MainTabView: View {
     }
 
     private var authenticatedTabs: some View {
-        TabView(selection: $selectedTab) {
-            HomeView()
-                .tabItem {
-                    Label(AppTab.home.title, systemImage: AppTab.home.icon)
-                }
-                .tag(AppTab.home)
-            CategoriesView()
-                .tabItem {
-                    Label(AppTab.categories.title, systemImage: AppTab.categories.icon)
-                }
-                .tag(AppTab.categories)
-            SearchView()
-                .tabItem {
-                    Label(AppTab.search.title, systemImage: AppTab.search.icon)
-                }
-                .tag(AppTab.search)
-            ProfileView()
-                .tabItem {
-                    Label(AppTab.profile.title, systemImage: AppTab.profile.icon)
-                }
-                .tag(AppTab.profile)
+        Group {
+            switch selectedTab {
+            case .home:
+                HomeView()
+            case .chat:
+                ChatTabView()
+            case .profile:
+                ProfileView()
+            }
         }
+    }
+
+    private func consumeRequestedTab() {
+        guard isAuthenticated else { return }
+        guard let requested = navigation.consumeRequestedTab() else { return }
+        selectedTab = requested
     }
 }
 
@@ -166,22 +182,7 @@ private struct StartupFailureView: View {
 }
 
 private var startupBackground: some View {
-    LinearGradient(
-        colors: [Color.accentColor.opacity(0.22), startupBackgroundColor],
-        startPoint: .topLeading,
-        endPoint: .bottomTrailing
-    )
-    .ignoresSafeArea()
-}
-
-private var startupBackgroundColor: Color {
-    #if canImport(UIKit)
-    Color(uiColor: .systemBackground)
-    #elseif canImport(AppKit)
-    Color(nsColor: .windowBackgroundColor)
-    #else
-    Color.white
-    #endif
+    AppGlassBackdrop()
 }
 
 #if DEBUG

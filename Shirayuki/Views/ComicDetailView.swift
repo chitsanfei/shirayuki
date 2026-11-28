@@ -68,6 +68,7 @@ struct ComicDetailView: View {
         .navigationTitle(viewModel.comic?.title ?? localization.text("detail.title"))
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
         #endif
         .navigationDestination(item: $routedComicId) { nextComicId in
             ComicDetailView(comicId: nextComicId)
@@ -115,6 +116,14 @@ struct ComicDetailView: View {
         }
         .task(id: comicId) {
             await viewModel.loadDetail()
+            if let comic = viewModel.comic {
+                FeedPreferenceStore.shared.recordTagSignal(
+                    .open,
+                    tags: comic.tags + comic.categories,
+                    weight: 0.6,
+                    count: false
+                )
+            }
             consumeAgentReaderRoute()
             publishAgentPageContent()
         }

@@ -30,6 +30,8 @@ final class AppNavigationCoordinator: ObservableObject {
     @Published private(set) var currentContext: AgentPageContext = .login
     @Published private(set) var pendingComicID: String?
     @Published private(set) var pendingReaderRequest: AgentReaderRequest?
+    @Published private(set) var requestedTab: AppTab?
+    @Published private(set) var pendingChatPrompt: String?
 
     private struct RegisteredContext {
         let context: AgentPageContext
@@ -91,6 +93,32 @@ final class AppNavigationCoordinator: ObservableObject {
         currentContext = rootContext
         pendingComicID = nil
         pendingReaderRequest = nil
+        requestedTab = nil
+        pendingChatPrompt = nil
+    }
+
+    /// Asks the shell to activate a primary tab.
+    func requestTab(_ tab: AppTab) {
+        requestedTab = tab
+    }
+
+    func consumeRequestedTab() -> AppTab? {
+        defer { requestedTab = nil }
+        return requestedTab
+    }
+
+    /// Opens the Agent conversation, optionally with a prefilled prompt.
+    func routeToChat(prompt: String? = nil) {
+        if let prompt {
+            let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            pendingChatPrompt = trimmed.isEmpty ? nil : trimmed
+        }
+        requestedTab = .chat
+    }
+
+    func consumePendingChatPrompt() -> String? {
+        defer { pendingChatPrompt = nil }
+        return pendingChatPrompt
     }
 
     func routeToComic(_ comicID: String) {

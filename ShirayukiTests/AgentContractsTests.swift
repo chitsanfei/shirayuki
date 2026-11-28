@@ -61,19 +61,19 @@ final class AgentContractsTests: XCTestCase {
         coordinator.resetForTesting()
         defer { coordinator.resetForTesting() }
         coordinator.setRootContext(.tab(AppTab.home.rawValue))
-        let offscreenSearch = coordinator.register(.tab(AppTab.search.rawValue))
+        let offscreenChat = coordinator.register(.tab(AppTab.chat.rawValue))
         XCTAssertEqual(coordinator.currentContext, .tab(AppTab.home.rawValue))
 
-        coordinator.setSelectedTab(AppTab.search.rawValue)
-        XCTAssertEqual(coordinator.currentContext, .tab(AppTab.search.rawValue))
+        coordinator.setSelectedTab(AppTab.chat.rawValue)
+        XCTAssertEqual(coordinator.currentContext, .tab(AppTab.chat.rawValue))
 
         let detail = coordinator.register(.detail(comicID: "comic-1"))
         XCTAssertEqual(coordinator.currentContext, .detail(comicID: "comic-1"))
         coordinator.unregister(detail)
-        XCTAssertEqual(coordinator.currentContext, .tab(AppTab.search.rawValue))
+        XCTAssertEqual(coordinator.currentContext, .tab(AppTab.chat.rawValue))
 
-        coordinator.unregister(offscreenSearch)
-        XCTAssertEqual(coordinator.currentContext, .tab(AppTab.search.rawValue))
+        coordinator.unregister(offscreenChat)
+        XCTAssertEqual(coordinator.currentContext, .tab(AppTab.chat.rawValue))
     }
  
     @MainActor
@@ -81,7 +81,7 @@ final class AgentContractsTests: XCTestCase {
         let coordinator = AppNavigationCoordinator.shared
         coordinator.resetForTesting()
         defer { coordinator.resetForTesting() }
-        coordinator.setRootContext(.tab(AppTab.categories.rawValue))
+        coordinator.setRootContext(.tab(AppTab.home.rawValue))
         let browser = coordinator.register(.tab("browser:category:恋爱"))
         XCTAssertEqual(coordinator.currentContext, .tab("browser:category:恋爱"))
 
@@ -90,7 +90,7 @@ final class AgentContractsTests: XCTestCase {
 
         coordinator.setSelectedTab(AppTab.profile.rawValue)
         XCTAssertEqual(coordinator.currentContext, .tab(AppTab.profile.rawValue))
-        coordinator.setSelectedTab(AppTab.categories.rawValue)
+        coordinator.setSelectedTab(AppTab.home.rawValue)
         XCTAssertEqual(coordinator.currentContext, .tab("browser:category:恋爱"))
         coordinator.unregister(browser)
     }

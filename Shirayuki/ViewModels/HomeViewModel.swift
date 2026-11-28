@@ -13,6 +13,10 @@ final class HomeViewModel: ObservableViewModel {
     @Published private(set) var lastLoadedPageIDs: [String] = []
     @Published private(set) var lastEvaluatedBlockedRevision: UInt64 = 0
 
+    private var seenComicIDs: Set<String> = []
+    private var didSeedPreferences = false
+    private var loadToken = UUID()
+
     var navigationTitle: String {
         selectedMode.displayName
     }
@@ -26,37 +30,116 @@ final class HomeViewModel: ObservableViewModel {
     }
 
     func loadComics(reset: Bool = false) async {
+        let token = UUID()
+        loadToken = token
+        let mode = selectedMode
+
         if reset {
             currentPage = 1
             comics = []
+            seenComicIDs = []
         }
 
         isLoading = true
         errorMessage = nil
-        defer { isLoading = false }
+        defer {
+            if loadToken == token {
+                isLoading = false
+            }
+        }
+        seedPreferencesIfNeeded()
 
         do {
-            let result: ComicsList
-            switch selectedMode {
+            var incoming: [ComicSummary] = []
+            var resolvedPage = currentPage
+            var resolvedPages = totalPages
+            switch mode {
             case .latest:
-                result = try await PicaAPIService.shared.fetchComics(payload: makePayload(page: currentPage))
+                let pool = try await loadPersonalizedPool(reset: reset)
+                incoming = pool.docs
+                resolvedPage = pool.page
+                resolvedPages = pool.pages
             case .daily:
-                result = try await PicaAPIService.shared.fetchComicRank(type: .daily)
+                let result = try await PicaAPIService.shared.fetchComicRank(type: .daily)
+                incoming = result.docs
+                resolvedPage = result.page
+                resolvedPages = result.pages
             case .weekly:
-                result = try await PicaAPIService.shared.fetchComicRank(type: .weekly)
+                let result = try await PicaAPIService.shared.fetchComicRank(type: .weekly)
+                incoming = result.docs
+                resolvedPage = result.page
+                resolvedPages = result.pages
             case .monthly:
-                result = try await PicaAPIService.shared.fetchComicRank(type: .monthly)
+                let result = try await PicaAPIService.shared.fetchComicRank(type: .monthly)
+                incoming = result.docs
+                resolvedPage = result.page
+                resolvedPages = result.pages
             }
+
+            guard loadToken == token else { return }
+            currentPage = resolvedPage
+            totalPages = resolvedPages
+            let fresh = incoming.filter { seenComicIDs.insert($0.id).inserted }
+            let ordered = FeedPreferenceStore.shared.ranked(
+                fresh,
+                memory: UserMemoryStore.shared.bias
+            )
             if reset {
-                comics = result.docs
+                comics = ordered
             } else {
-                comics.append(contentsOf: result.docs)
+                comics.append(contentsOf: ordered)
             }
-            lastLoadedPageIDs = result.docs.map(\.id)
-            currentPage = result.page
-            totalPages = result.pages
+            lastLoadedPageIDs = fresh.map(\.id)
         } catch {
+            guard loadToken == token else { return }
             handleError(error)
+        }
+    }
+
+    /// Loads a small pool on the first request so personalization has enough
+    /// candidates to reorder, then falls back to single-page pagination.
+    private func loadPersonalizedPool(reset: Bool) async throws
+        -> (docs: [ComicSummary], page: Int, pages: Int) {
+        let pagesToLoad = reset ? 3 : 1
+        var collected: [ComicSummary] = []
+        var lastPage = currentPage
+        var lastTotalPages = totalPages
+        var didLoadAnyPage = false
+
+        for offset in 0..<pagesToLoad {
+            let targetPage = currentPage + offset
+            do {
+                let result = try await PicaAPIService.shared.fetchComics(
+                    payload: makePayload(page: targetPage)
+                )
+                didLoadAnyPage = true
+                collected.append(contentsOf: result.docs)
+                lastPage = result.page
+                lastTotalPages = result.pages
+                if result.page >= result.pages {
+                    break
+                }
+            } catch {
+                // Only the first page is mandatory; extra pool pages are best effort.
+                if !didLoadAnyPage {
+                    throw error
+                }
+                break
+            }
+        }
+
+        return (collected, lastPage, lastTotalPages)
+    }
+
+    private func seedPreferencesIfNeeded() {
+        guard !didSeedPreferences else { return }
+        didSeedPreferences = true
+        Task { @MainActor in
+            guard let favorites = try? await PicaAPIService.shared.fetchFavoriteComics(
+                page: 1,
+                sort: .dd
+            ) else { return }
+            FeedPreferenceStore.shared.seed(from: favorites.docs)
         }
     }
 
@@ -116,7 +199,7 @@ enum HomeDisplayMode: String, CaseIterable, Identifiable {
 
     var displayName: String {
         switch self {
-        case .latest: return AppLocalization.text("home.latest")
+        case .latest: return AppLocalization.text("home.recommended")
         case .daily: return AppLocalization.text("rank.daily")
         case .weekly: return AppLocalization.text("rank.weekly")
         case .monthly: return AppLocalization.text("rank.monthly")

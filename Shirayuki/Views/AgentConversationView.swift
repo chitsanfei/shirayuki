@@ -5,6 +5,44 @@ import UIKit
 import AppKit
 #endif
 
+/// One comic row parsed from the Agent's projected `search` tool output.
+nonisolated struct AgentSearchResultRow: Identifiable, Equatable, Sendable {
+    let comicID: String
+    let title: String
+    let author: String
+    let chapterCount: Int
+
+    var id: String { comicID }
+
+    static func parse(_ content: String) -> [AgentSearchResultRow] {
+        var result: [AgentSearchResultRow] = []
+        var seen: Set<String> = []
+        for line in content.split(whereSeparator: \.isNewline) {
+            var fields: [String: String] = [:]
+            for part in line.split(separator: ";") {
+                let pair = part.split(separator: "=", maxSplits: 1)
+                guard pair.count == 2 else { continue }
+                let key = String(pair[0]).trimmingCharacters(in: .whitespaces)
+                let value = String(pair[1]).trimmingCharacters(in: .whitespaces)
+                fields[key] = value
+            }
+            guard let comicID = fields["comicID"], !comicID.isEmpty,
+                  let title = fields["title"], !title.isEmpty,
+                  !seen.contains(comicID) else { continue }
+            seen.insert(comicID)
+            result.append(
+                AgentSearchResultRow(
+                    comicID: comicID,
+                    title: title,
+                    author: fields["author"] ?? "",
+                    chapterCount: Int(fields["chapterCount"] ?? "") ?? 0
+                )
+            )
+        }
+        return result
+    }
+}
+
 nonisolated enum AgentMessageMarkdown {
     static func attributedString(from value: String) throws -> AttributedString {
         try AttributedString(
@@ -14,14 +52,62 @@ nonisolated enum AgentMessageMarkdown {
     }
 }
 
+/// Where the conversation is being shown.
+enum AgentConversationPresentation {
+    /// Floating panel above another surface, presented by `AgentOverlayHost`.
+    case overlay
+    /// Full tab surface with its own header and Liquid Glass composer.
+    case tab
+}
+
 /// Codex-style conversation surface backed by the persistent AgentRuntime.
 struct AgentConversationView: View {
+    let presentation: AgentConversationPresentation
+    let onOpenComic: ((String) -> Void)?
+
     @EnvironmentObject private var runtime: AgentRuntime
     @EnvironmentObject private var uiState: AgentUIState
+    @EnvironmentObject private var navigation: AppNavigationCoordinator
     @ObservedObject private var localization = AppLocalization.shared
+    @Environment(\.glassTabBarReservedHeight) private var tabBarReserved
     @State private var showsHistory = false
 
+    init(
+        presentation: AgentConversationPresentation = .overlay,
+        onOpenComic: ((String) -> Void)? = nil
+    ) {
+        self.presentation = presentation
+        self.onOpenComic = onOpenComic
+    }
+
     var body: some View {
+        Group {
+            if presentation == .tab {
+                tabBody
+            } else {
+                overlayBody
+            }
+        }
+        .sheet(isPresented: $showsHistory) {
+            NavigationStack { AgentSessionHistoryView() }
+        }
+        .alert(
+            localization.text("settings.agent.history.cancelActive"),
+            isPresented: Binding(
+                get: { runtime.pendingHistoryAction != nil },
+                set: { if !$0 { runtime.cancelHistoryAction() } }
+            )
+        ) {
+            Button(localization.text("common.cancel"), role: .cancel) {
+                runtime.cancelHistoryAction()
+            }
+            Button(localization.text("common.continue"), role: .destructive) {
+                runtime.confirmHistoryAction()
+            }
+        }
+    }
+
+    private var overlayBody: some View {
         GeometryReader { geometry in
             let topInset = max(geometry.safeAreaInsets.top, 10)
             let bottomInset = max(geometry.safeAreaInsets.bottom, 8)
@@ -54,27 +140,89 @@ struct AgentConversationView: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("agentConversationPanel")
         }
-        .sheet(isPresented: $showsHistory) {
-            NavigationStack { AgentSessionHistoryView() }
+    }
+
+    private var tabBody: some View {
+        ZStack {
+            AppGlassBackdrop()
+            VStack(spacing: 0) {
+                header
+                messages
+                if let suspension = runtime.pendingConfirmation {
+                    confirmation(suspension)
+                }
+                composer
+            }
         }
-        .alert(
-            localization.text("settings.agent.history.cancelActive"),
-            isPresented: Binding(
-                get: { runtime.pendingHistoryAction != nil },
-                set: { if !$0 { runtime.cancelHistoryAction() } }
-            )
-        ) {
-            Button(localization.text("common.cancel"), role: .cancel) {
-                runtime.cancelHistoryAction()
-            }
-            Button(localization.text("common.continue"), role: .destructive) {
-                runtime.confirmHistoryAction()
-            }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("agentConversationPanel")
+    }
+
+    @ViewBuilder
+    private var header: some View {
+        if presentation == .tab {
+            tabHeader
+        } else {
+            overlayHeader
         }
     }
 
+    private var tabHeader: some View {
+        HStack(spacing: 12) {
+            ZStack {
+                Circle()
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                Color.accentColor.opacity(0.42),
+                                Color(red: 0.98, green: 0.55, blue: 0.72).opacity(0.30)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                Image(systemName: "sparkles")
+                    .font(.system(size: 19, weight: .bold))
+                    .foregroundStyle(.white)
+            }
+            .frame(width: 44, height: 44)
+            .overlay {
+                Circle().stroke(Color.white.opacity(0.28), lineWidth: 0.8)
+            }
+            .shadow(color: .black.opacity(0.14), radius: 8, y: 3)
 
-    private var header: some View {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(localization.text("tab.chat"))
+                    .font(.system(size: 25, weight: .bold, design: .rounded))
+                    .foregroundStyle(.primary)
+                Text(localization.text("chat.subtitle"))
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer()
+
+            toolbarButton(
+                systemImage: "square.and.pencil",
+                label: localization.text("chat.history.new")
+            ) {
+                runtime.requestNewSession()
+            }
+            .disabled(runtime.isSideEffectExecuting)
+
+            toolbarButton(
+                systemImage: "clock.arrow.circlepath",
+                label: localization.text("settings.agent.history")
+            ) {
+                showsHistory = true
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 6)
+        .padding(.bottom, 10)
+    }
+
+    private var overlayHeader: some View {
         HStack(spacing: 12) {
             ZStack {
                 Circle().fill(Color.accentColor.opacity(0.12))
@@ -184,15 +332,66 @@ struct AgentConversationView: View {
     }
 
     private var emptyConversation: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "ellipsis.message")
-                .font(.system(size: 30, weight: .regular))
-                .foregroundStyle(.secondary)
+        VStack(spacing: 14) {
+            ZStack {
+                Circle()
+                    .fill(Color.accentColor.opacity(0.10))
+                Image(systemName: "sparkles")
+                    .font(.system(size: 26, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+            }
+            .frame(width: 64, height: 64)
+
+            if presentation == .tab {
+                Text(localization.text("chat.empty.title"))
+                    .font(.system(size: 20, weight: .bold, design: .rounded))
+            }
+
             Text(localization.text("agent.empty"))
-                .font(.system(size: 15, weight: .medium))
+                .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+
+            if presentation == .tab {
+                FlowLayout(spacing: 8) {
+                    ForEach(suggestionKeys, id: \.self) { key in
+                        Button {
+                            sendSuggestion(localization.text(key))
+                        } label: {
+                            Text(localization.text(key))
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundStyle(.primary)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .background(.ultraThinMaterial, in: Capsule())
+                                .overlay {
+                                    Capsule().stroke(Color.white.opacity(0.24), lineWidth: 0.8)
+                                }
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(runtime.isLoading)
+                    }
+                }
+                .padding(.top, 6)
+                .padding(.horizontal, 8)
+            }
         }
-        .frame(maxWidth: .infinity, minHeight: 260)
+        .frame(maxWidth: .infinity, minHeight: presentation == .tab ? 320 : 260)
+    }
+
+    private var suggestionKeys: [String] {
+        [
+            "chat.suggestion.1",
+            "chat.suggestion.2",
+            "chat.suggestion.3",
+            "chat.suggestion.4"
+        ]
+    }
+
+    private func sendSuggestion(_ text: String) {
+        guard !runtime.isLoading else { return }
+        runtime.input = text
+        runtime.send()
     }
 
     @ViewBuilder
@@ -240,20 +439,102 @@ struct AgentConversationView: View {
                 }
             }
 
-        case let .tool(_, _, content, _):
-            HStack(alignment: .top, spacing: 8) {
-                Image(systemName: "terminal")
-                    .foregroundStyle(.secondary)
-                Text(content)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+        case let .tool(_, callID, content, _):
+            if toolNamesByCallID[callID] == "search" {
+                searchResultsView(content)
+            } else {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "terminal")
+                        .foregroundStyle(.secondary)
+                    Text(content)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(10)
+                .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                .padding(.leading, 42)
             }
-            .padding(10)
-            .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
-            .padding(.leading, 42)
         }
+    }
+
+    private var toolNamesByCallID: [String: String] {
+        var names: [String: String] = [:]
+        for record in runtime.activeSession?.messages ?? [] {
+            guard case let .assistant(_, envelope, _) = record else { continue }
+            for call in envelope.toolCalls {
+                names[call.id] = call.name
+            }
+        }
+        return names
+    }
+
+    @ViewBuilder
+    private func searchResultsView(_ content: String) -> some View {
+        let rows = AgentSearchResultRow.parse(content)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "sparkle.magnifyingglass")
+                    .font(.system(size: 12, weight: .semibold))
+                Text(rows.isEmpty
+                     ? localization.text("chat.search.empty")
+                     : localization.text("chat.search.results", rows.count))
+                    .font(.system(size: 12, weight: .semibold))
+            }
+            .foregroundStyle(.secondary)
+
+            if !rows.isEmpty {
+                ForEach(rows.prefix(8)) { row in
+                    Button {
+                        openToolComic(row.comicID)
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "book.closed")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(Color.accentColor)
+                                .frame(width: 30, height: 30)
+                                .background(Color.accentColor.opacity(0.10), in: Circle())
+
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(row.title)
+                                    .font(.system(size: 13.5, weight: .semibold))
+                                    .lineLimit(1)
+                                Text(row.author.isEmpty
+                                     ? "\(row.chapterCount)"
+                                     : "\(row.author) · \(row.chapterCount)")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+
+                            Spacer(minLength: 4)
+
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .padding(9)
+                        .background(
+                            Color.secondary.opacity(0.07),
+                            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.leading, 42)
+    }
+
+    private func openToolComic(_ comicID: String) {
+        if let onOpenComic {
+            onOpenComic(comicID)
+            return
+        }
+        uiState.isConversationPresented = false
+        navigation.routeToComic(comicID)
     }
 
     @ViewBuilder
@@ -335,7 +616,9 @@ struct AgentConversationView: View {
     }
     private var composer: some View {
         VStack(spacing: 0) {
-            Divider()
+            if presentation == .overlay {
+                Divider()
+            }
             HStack(alignment: .bottom, spacing: 10) {
                 TextField(
                     localization.text("agent.input.placeholder"),
@@ -344,9 +627,18 @@ struct AgentConversationView: View {
                 )
                 .lineLimit(1...5)
                 .submitLabel(.send)
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 15)
                 .padding(.vertical, 11)
-                .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 18))
+                .background(
+                    fieldStyle,
+                    in: RoundedRectangle(cornerRadius: presentation == .tab ? 21 : 18, style: .continuous)
+                )
+                .overlay {
+                    if presentation == .tab {
+                        RoundedRectangle(cornerRadius: 21, style: .continuous)
+                            .stroke(Color.white.opacity(0.26), lineWidth: 0.8)
+                    }
+                }
                 .accessibilityIdentifier("agentInput")
                 .onSubmit { runtime.send() }
 
@@ -368,10 +660,11 @@ struct AgentConversationView: View {
                             .frame(width: 42, height: 42)
                             .background(
                                 runtime.input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                    ? Color.secondary.opacity(0.24)
-                                    : Color.accentColor,
+                                    ? AnyShapeStyle(Color.secondary.opacity(0.24))
+                                    : AnyShapeStyle(Color.accentColor),
                                 in: Circle()
                             )
+                            .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
                     }
                     .buttonStyle(.plain)
                     .disabled(runtime.input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -379,8 +672,16 @@ struct AgentConversationView: View {
                     .accessibilityLabel(localization.text("agent.send"))
                 }
             }
-            .padding(12)
+            .padding(.horizontal, presentation == .tab ? 16 : 12)
+            .padding(.top, presentation == .tab ? 8 : 12)
+            .padding(.bottom, presentation == .tab ? tabBarReserved + 6 : 12)
         }
-        .background(Color.secondary.opacity(0.04))
+        .background(presentation == .tab ? Color.clear : Color.secondary.opacity(0.04))
+    }
+
+    private var fieldStyle: AnyShapeStyle {
+        presentation == .tab
+            ? AnyShapeStyle(Material.ultraThinMaterial)
+            : AnyShapeStyle(Color.secondary.opacity(0.08))
     }
 }
