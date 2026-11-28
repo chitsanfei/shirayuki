@@ -84,14 +84,13 @@ struct FeedAutoPreviewPage: View {
                         )
                         Spacer()
                     }
-                    .padding(.top, isCompactHeight ? 80 : 122)
+                    .padding(.top, isCompactHeight ? 8 : 14)
                     Spacer()
                 }
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
             .clipped()
         }
-        .ignoresSafeArea()
         .allowsHitTesting(false)
     }
 }

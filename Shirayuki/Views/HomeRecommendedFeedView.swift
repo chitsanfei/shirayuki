@@ -59,35 +59,44 @@ struct HomeRecommendedFeedView: View {
     }
 
     var body: some View {
-        GeometryReader { geometry in
-            let insets = geometry.safeAreaInsets
-            let pageWidth = geometry.size.width
-            let pageHeight = geometry.size.height + insets.top + insets.bottom
+        VStack(spacing: 0) {
+            topChrome
+                .frame(maxWidth: AppLayoutMetrics.contentMaxWidth)
+                .frame(maxWidth: .infinity)
+                .padding(.bottom, 8)
+                .background { AppTabBackground() }
 
-            ZStack {
-                AppTabBackground()
+            GeometryReader { geometry in
+                let pageWidth = geometry.size.width
+                let pageHeight = geometry.size.height
 
-                if visibleComics.isEmpty {
-                    feedStateView
-                } else {
-                    pager(pageWidth: pageWidth, pageHeight: pageHeight)
+                ZStack {
+                    AppTabBackground()
+
+                    if visibleComics.isEmpty {
+                        feedStateView
+                    } else {
+                        pager(pageWidth: pageWidth, pageHeight: pageHeight)
+                    }
+
+                    autoPreviewLayer
+                        .frame(width: pageWidth, height: pageHeight)
+                        .clipped()
+
+                    if !visibleComics.isEmpty {
+                        bottomChrome
+                            .frame(maxWidth: AppLayoutMetrics.contentMaxWidth)
+                            .frame(
+                                maxWidth: .infinity,
+                                maxHeight: .infinity,
+                                alignment: .bottom
+                            )
+                    }
                 }
-
-                autoPreviewLayer
-                    .frame(width: pageWidth, height: pageHeight)
-                    .clipped()
-
-                topChrome
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-
-                if !visibleComics.isEmpty {
-                    bottomChrome
-                        .frame(maxHeight: .infinity, alignment: .bottom)
-                }
+                .frame(width: geometry.size.width, height: geometry.size.height)
+                .animation(.easeInOut(duration: 0.25), value: autoPreview.hasImages)
+                .animation(.easeInOut(duration: 0.25), value: autoPreview.currentIndex)
             }
-            .frame(width: geometry.size.width, height: geometry.size.height)
-            .animation(.easeInOut(duration: 0.25), value: autoPreview.hasImages)
-            .animation(.easeInOut(duration: 0.25), value: autoPreview.currentIndex)
         }
         .background { AppTabBackground() }
         #if os(iOS)
@@ -165,7 +174,7 @@ struct HomeRecommendedFeedView: View {
                 .transition(.opacity)
             } else if autoPreview.isLoading {
                 FeedAutoPreviewLoadingBadge()
-                    .padding(.top, isCompactHeight ? 82 : 124)
+                    .padding(.top, 14)
                     .frame(maxHeight: .infinity, alignment: .top)
                     .transition(.opacity)
             }
@@ -197,7 +206,6 @@ struct HomeRecommendedFeedView: View {
         .scrollPosition(id: $currentComicID)
         .scrollIndicators(.hidden)
         .contentMargins(.vertical, 0, for: .scrollContent)
-        .ignoresSafeArea()
         .homeModeSwipe { direction in
             onStepMode?(direction)
         }
@@ -211,7 +219,7 @@ struct HomeRecommendedFeedView: View {
     private var topChrome: some View {
         HomeHeaderBlock(
             viewModel: viewModel,
-            style: visibleComics.isEmpty ? .standard : .immersive,
+            style: .standard,
             isCategoriesActive: isCategoriesActive,
             onSearch: onSearch,
             onShowCategories: onShowCategories,
@@ -338,7 +346,7 @@ struct HomeRecommendedFeedView: View {
             }
             .foregroundStyle(.white)
             .padding(.horizontal, 18)
-            .padding(.bottom, tabBarReserved + 4)
+            .padding(.bottom, max(tabBarReserved, GlassTabBarMetrics.reservedHeight) + 4)
             .shadow(color: .black.opacity(0.35), radius: 12, y: 3)
         }
     }
