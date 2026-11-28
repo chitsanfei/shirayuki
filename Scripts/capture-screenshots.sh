@@ -197,25 +197,6 @@ cleanup() {
 }
 trap cleanup EXIT
 
-xcodebuild \
-  -project "$REPO_ROOT/Shirayuki.xcodeproj" \
-  -scheme Shirayuki \
-  -configuration Debug \
-  -destination "platform=iOS Simulator,arch=arm64,id=$SIMULATOR_ID" \
-  -derivedDataPath "$DERIVED_DATA" \
-  -only-testing:ShirayukiUITests/ScreenshotCaptureUITests/testCaptureShowcaseScreenshots \
-  -quiet \
-  ARCHS=arm64 \
-  ONLY_ACTIVE_ARCH=YES \
-  COMPILER_INDEX_STORE_ENABLE=NO \
-  ENABLE_PREVIEWS=NO \
-  DEBUG_INFORMATION_FORMAT=dwarf \
-  CODE_SIGNING_ALLOWED=NO \
-  CODE_SIGNING_REQUIRED=NO \
-  CODE_SIGN_IDENTITY="" \
-  DEVELOPMENT_TEAM="" \
-  build-for-testing
-
 xcrun simctl boot "$SIMULATOR_ID" >/dev/null 2>&1 || true
 xcrun simctl bootstatus "$SIMULATOR_ID" -b
 
@@ -234,24 +215,32 @@ xcrun simctl status_bar "$SIMULATOR_ID" override \
 rm -rf "$RESULT_BUNDLE" "$EXPORT_DIR"
 mkdir -p "$EXPORT_DIR" "$OUTPUT_DIR"
 
-TEST_RUNNER_SHIRAYUKI_SCREENSHOT_MOCK=1 \
-TEST_RUNNER_SHIRAYUKI_SCREENSHOT_THEME="$SCREENSHOT_THEME" \
-TEST_RUNNER_SHIRAYUKI_SCREENSHOT_LANGUAGE="$SCREENSHOT_LANGUAGE" \
-xcodebuild \
-  -project "$REPO_ROOT/Shirayuki.xcodeproj" \
-  -scheme Shirayuki \
-  -configuration Debug \
-  -destination "platform=iOS Simulator,arch=arm64,id=$SIMULATOR_ID" \
-  -derivedDataPath "$DERIVED_DATA" \
-  -resultBundlePath "$RESULT_BUNDLE" \
-  -only-testing:ShirayukiUITests/ScreenshotCaptureUITests/testCaptureShowcaseScreenshots \
-  -parallel-testing-enabled NO \
-  -quiet \
-  CODE_SIGNING_ALLOWED=NO \
-  CODE_SIGNING_REQUIRED=NO \
-  CODE_SIGN_IDENTITY="" \
-  DEVELOPMENT_TEAM="" \
-  test-without-building
+if ! TEST_RUNNER_SHIRAYUKI_SCREENSHOT_MOCK=1 \
+  TEST_RUNNER_SHIRAYUKI_SCREENSHOT_THEME="$SCREENSHOT_THEME" \
+  TEST_RUNNER_SHIRAYUKI_SCREENSHOT_LANGUAGE="$SCREENSHOT_LANGUAGE" \
+  xcodebuild \
+    -project "$REPO_ROOT/Shirayuki.xcodeproj" \
+    -scheme Shirayuki \
+    -configuration Debug \
+    -destination "platform=iOS Simulator,arch=arm64,id=$SIMULATOR_ID" \
+    -derivedDataPath "$DERIVED_DATA" \
+    -resultBundlePath "$RESULT_BUNDLE" \
+    -only-testing:ShirayukiUITests/ScreenshotCaptureUITests/testCaptureShowcaseScreenshots \
+    -parallel-testing-enabled NO \
+    -quiet \
+    ARCHS=arm64 \
+    ONLY_ACTIVE_ARCH=YES \
+    COMPILER_INDEX_STORE_ENABLE=NO \
+    ENABLE_PREVIEWS=NO \
+    DEBUG_INFORMATION_FORMAT=dwarf \
+    CODE_SIGNING_ALLOWED=NO \
+    CODE_SIGNING_REQUIRED=NO \
+    CODE_SIGN_IDENTITY="" \
+    DEVELOPMENT_TEAM="" \
+    test; then
+  xcrun xcresulttool get test-results tests --path "$RESULT_BUNDLE" || true
+  exit 1
+fi
 
 xcrun xcresulttool export attachments \
   --path "$RESULT_BUNDLE" \

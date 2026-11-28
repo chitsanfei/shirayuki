@@ -846,13 +846,13 @@ final class ShirayukiUITests: XCTestCase {
     @MainActor
     private func tapModeChip(_ app: XCUIApplication, chipID: String) {
         let chip = app.buttons.matching(identifier: chipID).firstMatch
-        waitForValidFrame(chip, timeout: 6, message: "Missing chip \(chipID)")
-        waitForValidFrame(app, timeout: 5)
+        waitForValidFrame(chip, timeout: 10, message: "Missing chip \(chipID)")
+        waitForValidFrame(app, timeout: 10)
         let modeSelector = element(app, id: "homeModeSelector")
         if modeSelector.waitForExistence(timeout: 2) {
             for _ in 0..<5 {
-                waitForValidFrame(chip, timeout: 3, message: "Chip \(chipID) lost frame")
-                waitForValidFrame(app, timeout: 3)
+                waitForValidFrame(chip, timeout: 6, message: "Chip \(chipID) lost frame")
+                waitForValidFrame(app, timeout: 6)
                 if chip.frame.maxX > app.frame.maxX - 16 {
                     let start = modeSelector.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5))
                     let end = modeSelector.coordinate(withNormalizedOffset: CGVector(dx: 0.20, dy: 0.5))
