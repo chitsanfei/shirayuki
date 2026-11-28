@@ -69,6 +69,7 @@ struct ComicDetailView: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
+        .toolbar(.hidden, for: .tabBar)
         #endif
         .navigationDestination(item: $routedComicId) { nextComicId in
             ComicDetailView(comicId: nextComicId)

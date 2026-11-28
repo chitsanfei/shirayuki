@@ -114,6 +114,24 @@ nonisolated private enum AppLocalizationCatalog {
             .english: "For You",
             .japanese: "おすすめ"
         ],
+        "home.mode.latest": [
+            .simplifiedChinese: "最新",
+            .traditionalChinese: "最新",
+            .english: "Latest",
+            .japanese: "最新"
+        ],
+        "feed.readerLoading": [
+            .simplifiedChinese: "正在进入阅读…",
+            .traditionalChinese: "正在進入閱讀…",
+            .english: "Opening the reader…",
+            .japanese: "リーダーを開いています…"
+        ],
+        "feed.readerFailed": [
+            .simplifiedChinese: "打开阅读失败，请重试",
+            .traditionalChinese: "開啟閱讀失敗，請重試",
+            .english: "Couldn't open the reader. Try again.",
+            .japanese: "リーダーを開けませんでした。再試行してください。"
+        ],
         "home.subtitle": [
             .simplifiedChinese: "为你挑选的漫画",
             .traditionalChinese: "為你挑選的漫畫",

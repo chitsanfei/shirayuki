@@ -182,6 +182,7 @@ struct ComicsBrowserView: View {
         .navigationTitle(source.title)
         #if os(iOS)
         .toolbar(.visible, for: .navigationBar)
+        .toolbar(.hidden, for: .tabBar)
         #endif
         #if os(iOS)
         .navigationBarTitleDisplayMode(.large)

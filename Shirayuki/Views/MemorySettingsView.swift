@@ -34,6 +34,7 @@ struct MemorySettingsView: View {
         .navigationTitle(localization.text("memory.title"))
         #if os(iOS)
         .toolbar(.visible, for: .navigationBar)
+        .toolbar(.hidden, for: .tabBar)
         #endif
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -146,10 +147,11 @@ struct MemorySettingsView: View {
                             .font(.system(size: 14.5, weight: .semibold, design: .rounded))
                             .padding(.horizontal, 16)
                             .padding(.vertical, 10)
-                            .background(.ultraThinMaterial, in: Capsule())
-                            .overlay {
-                                Capsule().stroke(Color.white.opacity(0.18), lineWidth: 0.8)
-                            }
+                            .almaGlassEffect(
+                                in: Capsule(),
+                                interactive: true,
+                                fallbackStroke: Color.white.opacity(0.18)
+                            )
                     }
                     .buttonStyle(.plain)
 

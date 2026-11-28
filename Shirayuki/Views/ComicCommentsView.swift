@@ -56,6 +56,7 @@ struct ComicCommentsView: View {
         }
 #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
         #endif
         .task(id: requestID) {
             await viewModel.load(page: requestedPage)

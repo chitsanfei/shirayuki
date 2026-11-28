@@ -40,6 +40,7 @@ struct OfflineComicsView: View {
         .navigationTitle(localization.text("offline.title"))
         #if os(iOS)
         .toolbar(.visible, for: .navigationBar)
+        .toolbar(.hidden, for: .tabBar)
         #endif
         #if os(iOS)
         .navigationBarTitleDisplayMode(.large)

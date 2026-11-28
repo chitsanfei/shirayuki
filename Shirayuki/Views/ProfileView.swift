@@ -223,11 +223,10 @@ struct ProfileView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 13)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .stroke(Color.white.opacity(0.18), lineWidth: 0.8)
-        }
+        .almaGlassEffect(
+            in: RoundedRectangle(cornerRadius: 20, style: .continuous),
+            fallbackStroke: Color.white.opacity(0.18)
+        )
     }
 
     // MARK: - Sections

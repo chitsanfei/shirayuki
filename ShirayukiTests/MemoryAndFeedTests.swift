@@ -80,6 +80,17 @@ final class MemoryAndFeedTests: XCTestCase {
     }
 
     @MainActor
+    func testHomeStartsWithRecommendedThenLatest() {
+        XCTAssertEqual(
+            HomeDisplayMode.allCases,
+            [.recommended, .latest, .daily, .weekly, .monthly]
+        )
+        XCTAssertEqual(HomeViewModel().selectedMode, .recommended)
+        XCTAssertEqual(HomeDisplayMode.recommended.rawValue, "recommended")
+        XCTAssertEqual(HomeDisplayMode.latest.rawValue, "latest")
+    }
+
+    @MainActor
     func testChatRouteCarriesPromptAndTabRequest() {
         let coordinator = AppNavigationCoordinator.shared
         coordinator.resetForTesting()

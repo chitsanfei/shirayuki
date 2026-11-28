@@ -10,6 +10,12 @@ private enum ReaderLayout {
 /// Full-screen reader shell coordinating content, controls, sheets, and errors.
 struct ReaderView: View {
     @StateObject var viewModel: ReaderViewModel
+    /// Allows the feed to present the reader inline with a custom transition.
+    /// When nil, the reader keeps the standard modal dismissal behavior.
+    var onClose: (() -> Void)? = nil
+    /// Used when the feed presents the reader inline and the outer layer
+    /// already consumed the window safe area.
+    var safeAreaOverride: EdgeInsets? = nil
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject private var agentRuntime: AgentRuntime
@@ -18,6 +24,7 @@ struct ReaderView: View {
     
     var body: some View {
         GeometryReader { geometry in
+            let safeArea = safeAreaOverride ?? geometry.safeAreaInsets
             ZStack {
                 Color.black.ignoresSafeArea()
                 
@@ -29,7 +36,7 @@ struct ReaderView: View {
                         HStack {
                             PageNumberTag(text: "\(viewModel.currentPageIndex + 1) / \(viewModel.images.count)")
                                 .padding(.leading, 16)
-                                .padding(.bottom, shouldShowBottomToolbar ? geometry.safeAreaInsets.bottom + ReaderLayout.bottomToolbarVisibleOffset : geometry.safeAreaInsets.bottom + ReaderLayout.bottomToolbarHiddenOffset)
+                                .padding(.bottom, shouldShowBottomToolbar ? safeArea.bottom + ReaderLayout.bottomToolbarVisibleOffset : safeArea.bottom + ReaderLayout.bottomToolbarHiddenOffset)
                             Spacer()
                         }
                     }
@@ -41,7 +48,7 @@ struct ReaderView: View {
                 
                 ReaderTopToolbar(
                     viewModel: viewModel,
-                    topInset: geometry.safeAreaInsets.top,
+                    topInset: safeArea.top,
                     isVisible: shouldShowTopToolbar,
                     onBack: closeReader,
                     onSettings: { showReaderSettings = true }
@@ -49,7 +56,7 @@ struct ReaderView: View {
                 
                 ReaderBottomToolbar(
                     viewModel: viewModel,
-                    bottomInset: geometry.safeAreaInsets.bottom,
+                    bottomInset: safeArea.bottom,
                     isVisible: shouldShowBottomToolbar,
                     onChapterTap: { showChapterSheet = true }
                 )
@@ -59,7 +66,7 @@ struct ReaderView: View {
             .glassToast(
                 message: viewModel.offlineSourceMessage,
                 systemImage: "internaldrive.fill",
-                bottomPadding: geometry.safeAreaInsets.bottom + 90
+                bottomPadding: safeArea.bottom + 90
             )
             #if os(iOS)
             .statusBar(hidden: !shouldShowTopToolbar)
@@ -99,6 +106,9 @@ struct ReaderView: View {
             .accessibilityIdentifier("readerSurface")
         }
         .agentSurfaceHost(context: readerContext)
+        #if os(iOS)
+        .toolbar(.hidden, for: .tabBar)
+        #endif
     }
 
     private var readerContext: AgentPageContext {
@@ -154,7 +164,11 @@ struct ReaderView: View {
 
     private func closeReader() {
         viewModel.cancelOngoingWork()
-        dismiss()
+        if let onClose {
+            onClose()
+        } else {
+            dismiss()
+        }
     }
 }
 
@@ -814,10 +828,10 @@ private struct ReaderGlassPanel<Content: View>: View {
 private struct ReaderGlassPanelBackground: View {
     var body: some View {
         RoundedRectangle(cornerRadius: 28, style: .continuous)
-            .fill(.ultraThinMaterial)
-            .overlay(
-                RoundedRectangle(cornerRadius: 28, style: .continuous)
-                    .stroke(Color.white.opacity(0.12), lineWidth: 1)
+            .fill(.clear)
+            .almaGlassEffect(
+                in: RoundedRectangle(cornerRadius: 28, style: .continuous),
+                fallbackStroke: Color.white.opacity(0.12)
             )
             .shadow(color: .black.opacity(0.24), radius: 20, x: 0, y: 8)
     }
@@ -833,13 +847,10 @@ private struct ReaderToolbarOrb: View {
             .font(.system(size: 18, weight: .semibold))
             .foregroundStyle((isDisabled ? Color.white.opacity(0.28) : tint))
             .frame(width: 46, height: 46)
-            .background(
-                Circle()
-                    .fill(.ultraThinMaterial)
-                    .overlay(
-                        Circle()
-                            .stroke(Color.white.opacity(0.12), lineWidth: 1)
-                    )
+            .almaGlassEffect(
+                in: Circle(),
+                interactive: true,
+                fallbackStroke: Color.white.opacity(0.12)
             )
     }
 }

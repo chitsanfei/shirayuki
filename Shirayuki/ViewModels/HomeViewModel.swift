@@ -9,7 +9,7 @@ final class HomeViewModel: ObservableViewModel {
     @Published var errorMessage: String?
     @Published var currentPage = 1
     @Published var totalPages = 1
-    @Published var selectedMode: HomeDisplayMode = .latest
+    @Published var selectedMode: HomeDisplayMode = .recommended
     @Published private(set) var lastLoadedPageIDs: [String] = []
     @Published private(set) var lastEvaluatedBlockedRevision: UInt64 = 0
 
@@ -54,8 +54,26 @@ final class HomeViewModel: ObservableViewModel {
             var resolvedPage = currentPage
             var resolvedPages = totalPages
             switch mode {
+            case .recommended:
+                let pool = try await loadLatestPages(
+                    startingAt: currentPage,
+                    count: reset ? 3 : 1
+                )
+                var poolDocs = pool.docs
+                if reset, let lead = await randomDiscoveryLead() {
+                    if let leadIndex = poolDocs.firstIndex(where: { $0.id == lead.id }) {
+                        poolDocs.remove(at: leadIndex)
+                    }
+                    poolDocs.insert(lead, at: 0)
+                }
+                incoming = poolDocs
+                resolvedPage = pool.page
+                resolvedPages = pool.pages
             case .latest:
-                let pool = try await loadPersonalizedPool(reset: reset)
+                let pool = try await loadLatestPages(
+                    startingAt: currentPage,
+                    count: 1
+                )
                 incoming = pool.docs
                 resolvedPage = pool.page
                 resolvedPages = pool.pages
@@ -80,14 +98,10 @@ final class HomeViewModel: ObservableViewModel {
             currentPage = resolvedPage
             totalPages = resolvedPages
             let fresh = incoming.filter { seenComicIDs.insert($0.id).inserted }
-            let ordered = FeedPreferenceStore.shared.ranked(
-                fresh,
-                memory: UserMemoryStore.shared.bias
-            )
             if reset {
-                comics = ordered
+                comics = fresh
             } else {
-                comics.append(contentsOf: ordered)
+                comics.append(contentsOf: fresh)
             }
             lastLoadedPageIDs = fresh.map(\.id)
         } catch {
@@ -96,18 +110,17 @@ final class HomeViewModel: ObservableViewModel {
         }
     }
 
-    /// Loads a small pool on the first request so personalization has enough
-    /// candidates to reorder, then falls back to single-page pagination.
-    private func loadPersonalizedPool(reset: Bool) async throws
+    /// Loads consecutive latest pages. The recommended feed uses a small pool
+    /// so the random lead has a latest stream behind it.
+    private func loadLatestPages(startingAt startPage: Int, count: Int) async throws
         -> (docs: [ComicSummary], page: Int, pages: Int) {
-        let pagesToLoad = reset ? 3 : 1
         var collected: [ComicSummary] = []
-        var lastPage = currentPage
+        var lastPage = startPage
         var lastTotalPages = totalPages
         var didLoadAnyPage = false
 
-        for offset in 0..<pagesToLoad {
-            let targetPage = currentPage + offset
+        for offset in 0..<max(count, 1) {
+            let targetPage = startPage + offset
             do {
                 let result = try await PicaAPIService.shared.fetchComics(
                     payload: makePayload(page: targetPage)
@@ -131,6 +144,35 @@ final class HomeViewModel: ObservableViewModel {
         return (collected, lastPage, lastTotalPages)
     }
 
+    /// The recommended feed starts with one random comic from a rank, not the
+    /// newest item. Memory softly weights the random draw without making it
+    /// deterministic.
+    private func randomDiscoveryLead() async -> ComicSummary? {
+        let rankTypes: [ComicRankType] = [.daily, .weekly, .monthly]
+        guard let type = rankTypes.randomElement(),
+              let result = try? await PicaAPIService.shared.fetchComicRank(type: type),
+              !result.docs.isEmpty else {
+            return nil
+        }
+        guard FeedPreferenceStore.shared.isPersonalizationEnabled else {
+            return result.docs.randomElement()
+        }
+        let memory = UserMemoryStore.shared.bias
+        let weights = result.docs.map { comic in
+            max(0.25, 1 + FeedPreferenceStore.shared.score(for: comic, memory: memory) * 0.12)
+        }
+        let total = weights.reduce(0, +)
+        guard total > 0 else { return result.docs.randomElement() }
+        var cursor = Double.random(in: 0..<total)
+        for (index, weight) in weights.enumerated() {
+            cursor -= weight
+            if cursor <= 0 {
+                return result.docs[index]
+            }
+        }
+        return result.docs.last
+    }
+
     private func seedPreferencesIfNeeded() {
         guard !didSeedPreferences else { return }
         didSeedPreferences = true
@@ -151,7 +193,7 @@ final class HomeViewModel: ObservableViewModel {
 
     func loadNextPage() async {
         guard !isLoading, currentPage < totalPages else { return }
-        guard selectedMode == .latest else { return }
+        guard selectedMode == .latest || selectedMode == .recommended else { return }
         currentPage += 1
         await loadComics()
     }
@@ -161,7 +203,9 @@ final class HomeViewModel: ObservableViewModel {
     }
 
     func shouldLoadFilteredPage(for snapshot: BlockedWordSnapshot) -> Bool {
-        guard !isLoading, selectedMode == .latest, currentPage < totalPages else { return false }
+        guard !isLoading,
+              selectedMode == .latest || selectedMode == .recommended,
+              currentPage < totalPages else { return false }
         let latestIDs = Set(lastLoadedPageIDs)
         let latest = comics.filter { latestIDs.contains($0.id) }
         return !latest.isEmpty && PicaAgentAdapters.visibleComics(latest, snapshot: snapshot).isEmpty
@@ -190,6 +234,7 @@ final class HomeViewModel: ObservableViewModel {
 
 /// Discovery feed selected on the home screen.
 enum HomeDisplayMode: String, CaseIterable, Identifiable {
+    case recommended
     case latest
     case daily
     case weekly
@@ -199,7 +244,8 @@ enum HomeDisplayMode: String, CaseIterable, Identifiable {
 
     var displayName: String {
         switch self {
-        case .latest: return AppLocalization.text("home.recommended")
+        case .recommended: return AppLocalization.text("home.recommended")
+        case .latest: return AppLocalization.text("home.mode.latest")
         case .daily: return AppLocalization.text("rank.daily")
         case .weekly: return AppLocalization.text("rank.weekly")
         case .monthly: return AppLocalization.text("rank.monthly")
@@ -208,7 +254,8 @@ enum HomeDisplayMode: String, CaseIterable, Identifiable {
 
     var systemImage: String {
         switch self {
-        case .latest: return "sparkles"
+        case .recommended: return "sparkles"
+        case .latest: return "clock.arrow.circlepath"
         case .daily: return "sun.max.fill"
         case .weekly: return "calendar"
         case .monthly: return "moon.stars.fill"

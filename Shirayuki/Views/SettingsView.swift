@@ -197,6 +197,7 @@ struct BlockedWordsSettingsView: View {
         .navigationTitle(localization.text("settings.contentFilter"))
         #if os(iOS)
         .toolbar(.visible, for: .navigationBar)
+        .toolbar(.hidden, for: .tabBar)
         #endif
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)

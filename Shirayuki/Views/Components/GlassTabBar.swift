@@ -37,37 +37,11 @@ struct GlassTabBar: View {
         }
         .padding(6)
         .frame(height: GlassTabBarMetrics.barHeight)
-        .background {
-            Capsule(style: .continuous)
-                .fill(.ultraThinMaterial)
-                .overlay {
-                    Capsule(style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    Color.white.opacity(colorScheme == .dark ? 0.10 : 0.30),
-                                    Color.white.opacity(0.02)
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
-                }
-        }
-        .overlay {
-            Capsule(style: .continuous)
-                .stroke(
-                    LinearGradient(
-                        colors: [
-                            Color.white.opacity(colorScheme == .dark ? 0.24 : 0.65),
-                            Color.white.opacity(0.08)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 0.8
-                )
-        }
+        .almaGlassEffect(
+            in: Capsule(style: .continuous),
+            fallbackTint: Color.white.opacity(colorScheme == .dark ? 0.10 : 0.30),
+            fallbackStroke: Color.white.opacity(colorScheme == .dark ? 0.24 : 0.65)
+        )
         .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.42 : 0.16), radius: 22, x: 0, y: 10)
         .shadow(color: Color.black.opacity(0.08), radius: 2, x: 0, y: 1)
         .padding(.horizontal, 22)

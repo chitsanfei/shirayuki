@@ -629,16 +629,7 @@ struct AgentConversationView: View {
                 .submitLabel(.send)
                 .padding(.horizontal, 15)
                 .padding(.vertical, 11)
-                .background(
-                    fieldStyle,
-                    in: RoundedRectangle(cornerRadius: presentation == .tab ? 21 : 18, style: .continuous)
-                )
-                .overlay {
-                    if presentation == .tab {
-                        RoundedRectangle(cornerRadius: 21, style: .continuous)
-                            .stroke(Color.white.opacity(0.26), lineWidth: 0.8)
-                    }
-                }
+                .modifier(AgentComposerFieldBackground(isTab: presentation == .tab))
                 .accessibilityIdentifier("agentInput")
                 .onSubmit { runtime.send() }
 
@@ -679,9 +670,23 @@ struct AgentConversationView: View {
         .background(presentation == .tab ? Color.clear : Color.secondary.opacity(0.04))
     }
 
-    private var fieldStyle: AnyShapeStyle {
-        presentation == .tab
-            ? AnyShapeStyle(Material.ultraThinMaterial)
-            : AnyShapeStyle(Color.secondary.opacity(0.08))
+}
+
+private struct AgentComposerFieldBackground: ViewModifier {
+    let isTab: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if isTab {
+            content.almaGlassEffect(
+                in: RoundedRectangle(cornerRadius: 21, style: .continuous),
+                fallbackStroke: Color.white.opacity(0.26)
+            )
+        } else {
+            content.background(
+                Color.secondary.opacity(0.08),
+                in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+            )
+        }
     }
 }

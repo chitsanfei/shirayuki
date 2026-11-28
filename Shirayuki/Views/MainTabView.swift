@@ -10,34 +10,11 @@ struct MainTabView: View {
     @State private var isKeyboardVisible = false
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            Group {
-                switch appState.startupState {
-                case .loading(let phase):
-                    StartupStatusView(phase: phase)
-                        .transition(appearance.motionProfile(systemReduceMotion: reduceMotion).sessionTransition)
-                case .readyAuthenticated:
-                    authenticatedTabs
-                        .transition(appearance.motionProfile(systemReduceMotion: reduceMotion).sessionTransition)
-                case .readyUnauthenticated:
-                    LoginView()
-                        .transition(appearance.motionProfile(systemReduceMotion: reduceMotion).sessionTransition)
-                case .failed(let message):
-                    StartupFailureView(
-                        message: message,
-                        retry: appState.retryStartup,
-                        login: appState.logout
-                    )
-                    .transition(appearance.motionProfile(systemReduceMotion: reduceMotion).sessionTransition)
-                }
-            }
-            .environment(\.glassTabBarReservedHeight, showsTabBar ? GlassTabBarMetrics.reservedHeight : 0)
-
-            if showsTabBar {
-                GlassTabBar(selection: $selectedTab)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                    .zIndex(2)
-                    .ignoresSafeArea(.keyboard, edges: .bottom)
+        Group {
+            if usesNativeTabs {
+                nativeShell
+            } else {
+                legacyShell
             }
         }
         .animation(
@@ -80,6 +57,111 @@ struct MainTabView: View {
         }
     }
 
+    private var usesNativeTabs: Bool {
+        #if os(iOS)
+        if #available(iOS 26.0, *) {
+            return true
+        }
+        #endif
+        return false
+    }
+
+    private var nativeShell: some View {
+        shellContent
+            .environment(\.glassTabBarReservedHeight, 0)
+    }
+
+    private var legacyShell: some View {
+        ZStack(alignment: .bottom) {
+            shellContent
+                .environment(
+                    \.glassTabBarReservedHeight,
+                    showsTabBar ? GlassTabBarMetrics.reservedHeight : 0
+                )
+
+            if showsTabBar {
+                GlassTabBar(selection: $selectedTab)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .zIndex(2)
+                    .ignoresSafeArea(.keyboard, edges: .bottom)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var shellContent: some View {
+        switch appState.startupState {
+        case .loading(let phase):
+            StartupStatusView(phase: phase)
+                .transition(appearance.motionProfile(systemReduceMotion: reduceMotion).sessionTransition)
+        case .readyAuthenticated:
+            authenticatedRoot
+                .transition(appearance.motionProfile(systemReduceMotion: reduceMotion).sessionTransition)
+        case .readyUnauthenticated:
+            LoginView()
+                .transition(appearance.motionProfile(systemReduceMotion: reduceMotion).sessionTransition)
+        case .failed(let message):
+            StartupFailureView(
+                message: message,
+                retry: appState.retryStartup,
+                login: appState.logout
+            )
+            .transition(appearance.motionProfile(systemReduceMotion: reduceMotion).sessionTransition)
+        }
+    }
+
+    @ViewBuilder
+    private var authenticatedRoot: some View {
+        #if os(iOS)
+        if #available(iOS 26.0, *) {
+            nativeTabView
+        } else {
+            legacyTabContent
+        }
+        #else
+        legacyTabContent
+        #endif
+    }
+
+    #if os(iOS)
+    @available(iOS 26.0, *)
+    private var nativeTabView: some View {
+        TabView(selection: $selectedTab) {
+            Tab(value: AppTab.home) {
+                HomeView()
+            } label: {
+                Label(AppTab.home.title, systemImage: AppTab.home.icon)
+            }
+
+            Tab(value: AppTab.chat) {
+                ChatTabView()
+            } label: {
+                Label(AppTab.chat.title, systemImage: AppTab.chat.icon)
+            }
+
+            Tab(value: AppTab.profile) {
+                ProfileView()
+            } label: {
+                Label(AppTab.profile.title, systemImage: AppTab.profile.icon)
+            }
+        }
+        .tabViewStyle(.tabBarOnly)
+        .tabBarMinimizeBehavior(.onScrollDown)
+    }
+    #endif
+
+    @ViewBuilder
+    private var legacyTabContent: some View {
+        switch selectedTab {
+        case .home:
+            HomeView()
+        case .chat:
+            ChatTabView()
+        case .profile:
+            ProfileView()
+        }
+    }
+
     private var isAuthenticated: Bool {
         if case .readyAuthenticated = appState.startupState {
             return true
@@ -87,8 +169,7 @@ struct MainTabView: View {
         return false
     }
 
-    /// The floating bar belongs to the three root tab surfaces only. Pushed
-    /// details, browsers, readers, and sheets get the full screen.
+    /// The floating fallback bar belongs to the three root tabs only.
     private var showsTabBar: Bool {
         guard isAuthenticated, !isKeyboardVisible else { return false }
         guard case .tab(let rawValue) = navigation.currentContext else { return false }
@@ -101,19 +182,6 @@ struct MainTabView: View {
         case .failed: return .failed
         case .readyUnauthenticated: return .login
         case .readyAuthenticated: return .tab(selectedTab.rawValue)
-        }
-    }
-
-    private var authenticatedTabs: some View {
-        Group {
-            switch selectedTab {
-            case .home:
-                HomeView()
-            case .chat:
-                ChatTabView()
-            case .profile:
-                ProfileView()
-            }
         }
     }
 

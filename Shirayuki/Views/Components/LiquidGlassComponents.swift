@@ -157,16 +157,11 @@ struct GlassToolbarBackground: View {
     
     var body: some View {
         Rectangle()
-            .fill(.ultraThinMaterial)
-            .overlay(
-                LinearGradient(
-                    colors: [
-                        Color.white.opacity(colorScheme == .dark ? 0.06 : 0.12),
-                        Color.white.opacity(0.02)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
+            .fill(.clear)
+            .almaGlassEffect(
+                in: Rectangle(),
+                fallbackTint: Color.white.opacity(colorScheme == .dark ? 0.06 : 0.12),
+                fallbackStroke: nil
             )
     }
 }
@@ -182,13 +177,9 @@ struct PageNumberTag: View {
             .foregroundStyle(.primary)
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
-            .background(
-                ZStack {
-                    Capsule()
-                        .fill(.ultraThinMaterial)
-                    Capsule()
-                        .stroke(Color.white.opacity(0.15), lineWidth: 0.5)
-                }
+            .almaGlassEffect(
+                in: Capsule(),
+                fallbackStroke: Color.white.opacity(0.15)
             )
             .shadow(color: .black.opacity(0.15), radius: 4, x: 0, y: 2)
     }
@@ -357,37 +348,11 @@ struct GlassCard<Content: View>: View {
         content
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background {
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(.ultraThinMaterial)
-                    .overlay {
-                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                            .fill(
-                                LinearGradient(
-                                    colors: [
-                                        Color.white.opacity(colorScheme == .dark ? 0.07 : 0.22),
-                                        Color.white.opacity(0.01)
-                                    ],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                            )
-                    }
-            }
-            .overlay {
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .stroke(
-                        LinearGradient(
-                            colors: [
-                                Color.white.opacity(colorScheme == .dark ? 0.20 : 0.55),
-                                Color.white.opacity(0.06)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 0.8
-                    )
-            }
+            .almaGlassEffect(
+                in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous),
+                fallbackTint: Color.white.opacity(colorScheme == .dark ? 0.07 : 0.22),
+                fallbackStroke: Color.white.opacity(colorScheme == .dark ? 0.20 : 0.55)
+            )
             .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.28 : 0.08), radius: 18, x: 0, y: 8)
     }
 }
@@ -398,22 +363,14 @@ struct GlassIconButton: View {
     var size: CGFloat = 44
     var tint: Color = .primary
     var badge: String?
+    var fallbackTint: Color? = nil
+    var fallbackStroke: Color? = nil
     var action: () -> Void
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         Button(action: action) {
             ZStack {
-                Circle()
-                    .fill(.ultraThinMaterial)
-                    .overlay {
-                        Circle()
-                            .fill(Color.white.opacity(colorScheme == .dark ? 0.08 : 0.18))
-                    }
-                    .overlay {
-                        Circle()
-                            .stroke(Color.white.opacity(colorScheme == .dark ? 0.22 : 0.55), lineWidth: 0.8)
-                    }
                 Image(systemName: systemImage)
                     .font(.system(size: size * 0.38, weight: .semibold))
                     .foregroundStyle(tint)
@@ -423,11 +380,19 @@ struct GlassIconButton: View {
                         .foregroundStyle(.primary)
                         .padding(.horizontal, 4)
                         .padding(.vertical, 1)
-                        .background(.ultraThinMaterial, in: Capsule())
+                        .almaGlassEffect(in: Capsule())
                         .offset(y: size * 0.34)
                 }
             }
             .frame(width: size, height: size)
+            .almaGlassEffect(
+                in: Circle(),
+                interactive: true,
+                fallbackTint: fallbackTint
+                    ?? Color.white.opacity(colorScheme == .dark ? 0.08 : 0.18),
+                fallbackStroke: fallbackStroke
+                    ?? Color.white.opacity(colorScheme == .dark ? 0.22 : 0.55)
+            )
             .shadow(color: .black.opacity(0.18), radius: 10, x: 0, y: 5)
         }
         .buttonStyle(.plain)
@@ -455,33 +420,16 @@ struct GlassCapsuleButton: View {
             .foregroundStyle(isProminent ? Color.white : Color.primary)
             .padding(.horizontal, 16)
             .padding(.vertical, 11)
-            .background {
-                if isProminent {
-                    Capsule(style: .continuous)
-                        .fill(Color.accentColor)
-                        .overlay {
-                            Capsule(style: .continuous)
-                                .fill(
-                                    LinearGradient(
-                                        colors: [Color.white.opacity(0.22), Color.clear],
-                                        startPoint: .top,
-                                        endPoint: .bottom
-                                    )
-                                )
-                        }
-                } else {
-                    Capsule(style: .continuous)
-                        .fill(.ultraThinMaterial)
-                        .overlay {
-                            Capsule(style: .continuous)
-                                .fill(Color.white.opacity(colorScheme == .dark ? 0.07 : 0.16))
-                        }
-                }
-            }
-            .overlay {
-                Capsule(style: .continuous)
-                    .stroke(Color.white.opacity(isProminent ? 0.24 : (colorScheme == .dark ? 0.18 : 0.42)), lineWidth: 0.8)
-            }
+            .almaGlassEffect(
+                in: Capsule(style: .continuous),
+                tint: isProminent ? Color.accentColor : nil,
+                interactive: true,
+                fallbackFill: isProminent
+                    ? AnyShapeStyle(Color.accentColor)
+                    : AnyShapeStyle(Material.ultraThinMaterial),
+                fallbackTint: Color.white.opacity(colorScheme == .dark ? 0.07 : 0.16),
+                fallbackStroke: Color.white.opacity(isProminent ? 0.24 : (colorScheme == .dark ? 0.18 : 0.42))
+            )
             .shadow(color: .black.opacity(0.12), radius: 8, x: 0, y: 4)
         }
         .buttonStyle(.plain)
