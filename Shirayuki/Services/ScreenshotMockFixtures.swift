@@ -302,6 +302,7 @@ nonisolated enum ScreenshotMockFixtures {
     }
 
     private static let imageDataCache = OSAllocatedUnfairLock(initialState: [String: Data]())
+    private static let cgImageCache = OSAllocatedUnfairLock(initialState: [String: CGImage]())
 
     static func imageData(for urlString: String) -> Data? {
         guard let assetName = assetName(for: urlString) else {
@@ -315,6 +316,20 @@ nonisolated enum ScreenshotMockFixtures {
             imageDataCache.withLock { $0[assetName] = generated }
         }
         return generated
+    }
+
+    static func cgImage(for urlString: String) -> CGImage? {
+        guard let assetName = assetName(for: urlString) else {
+            return nil
+        }
+        if let cached = cgImageCache.withLock({ $0[assetName] }) {
+            return cached
+        }
+        let image = loadBundledAssetCGImage(named: assetName) ?? makeFallbackCGImage(for: assetName)
+        if let image {
+            cgImageCache.withLock { $0[assetName] = image }
+        }
+        return image
     }
 
     private static func assetName(for urlString: String) -> String? {
@@ -337,6 +352,16 @@ nonisolated enum ScreenshotMockFixtures {
         }
     }
 
+    private static func loadBundledAssetCGImage(named assetName: String) -> CGImage? {
+        #if canImport(UIKit)
+        return UIImage(named: assetName)?.cgImage
+        #elseif canImport(AppKit)
+        return NSImage(named: assetName)?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        #else
+        return nil
+        #endif
+    }
+
     private static func loadBundledAssetPNGData(named assetName: String) -> Data? {
         #if canImport(UIKit)
         return UIImage(named: assetName)?.pngData()
@@ -352,7 +377,7 @@ nonisolated enum ScreenshotMockFixtures {
         #endif
     }
 
-    private static func makeFallbackPNGData(for assetName: String) -> Data? {
+    private static func makeFallbackCGImage(for assetName: String) -> CGImage? {
         let isReader = assetName.hasPrefix("MockReaderPage")
         let width = isReader ? 900 : (assetName == "MockAvatar" ? 400 : 600)
         let height = isReader ? 1_350 : (assetName == "MockAvatar" ? 400 : 800)
@@ -375,7 +400,11 @@ nonisolated enum ScreenshotMockFixtures {
             alpha: 1
         )
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-        guard let cgImage = context.makeImage() else { return nil }
+        return context.makeImage()
+    }
+
+    private static func makeFallbackPNGData(for assetName: String) -> Data? {
+        guard let cgImage = makeFallbackCGImage(for: assetName) else { return nil }
         let mutableData = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(
             mutableData,

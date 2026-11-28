@@ -114,6 +114,21 @@ actor ImageLoader {
         maximumPixelDimension: Int,
         priority: TaskPriority = .userInitiated
     ) async throws -> CGImage? {
+        #if DEBUG
+        if ScreenshotMockMode.isEnabled {
+            let dimension = max(1, maximumPixelDimension)
+            let cacheKey = "mock|\(urlString)|pixels:\(dimension)"
+            if let cached = decodedCache[cacheKey] {
+                touchDecodedCache(for: cacheKey)
+                return cached
+            }
+            if let image = ScreenshotMockFixtures.cgImage(for: urlString) {
+                setDecodedCache(key: cacheKey, sourceKey: urlString, image: image)
+                return image
+            }
+            throw URLError(.cannotLoadFromNetwork)
+        }
+        #endif
         guard let data = try await loadImage(from: urlString, quality: quality) else { return nil }
         return await decodedImage(
             from: data,

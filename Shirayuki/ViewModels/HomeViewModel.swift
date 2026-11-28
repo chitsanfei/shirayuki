@@ -24,6 +24,19 @@ final class HomeViewModel: ObservableViewModel {
     private var lastRecommendedTag: String?
     private let maximumRecommendedBatches = 24
 
+    init() {
+        #if DEBUG
+        if ScreenshotMockMode.isEnabled {
+            let items = ScreenshotMockFixtures.comics(for: .recommended)
+            self.comics = items
+            self.currentPage = 1
+            self.totalPages = 1
+            self.lastLoadedPageIDs = items.map(\.id)
+            self.seenComicIDs = Set(items.map(\.id))
+        }
+        #endif
+    }
+
     // Match ReaderViewModel's nonisolated deinit so releasing HomeViewModel from
     // synchronous XCTest methods does not invoke Swift 6.2's back-deployed
     // MainActor deinit runtime helper under XCTest's task-local scope.
@@ -46,6 +59,20 @@ final class HomeViewModel: ObservableViewModel {
         loadToken = token
         let mode = selectedMode
 
+        #if DEBUG
+        if ScreenshotMockMode.isEnabled {
+            let items = ScreenshotMockFixtures.comics(for: mode)
+            comics = items
+            currentPage = 1
+            totalPages = 1
+            lastLoadedPageIDs = items.map(\.id)
+            seenComicIDs = Set(items.map(\.id))
+            errorMessage = nil
+            isLoading = false
+            return
+        }
+        #endif
+
         if reset {
             currentPage = 1
             comics = []
@@ -64,14 +91,6 @@ final class HomeViewModel: ObservableViewModel {
             await HomeUITestFixtures.ensureImagesSeeded()
             guard loadToken == token else { return }
             let items = HomeUITestFixtures.comics
-            comics = items
-            currentPage = 1
-            totalPages = 1
-            lastLoadedPageIDs = items.map(\.id)
-            return
-        }
-        if ScreenshotMockMode.isEnabled {
-            let items = ScreenshotMockFixtures.comics(for: mode)
             comics = items
             currentPage = 1
             totalPages = 1
