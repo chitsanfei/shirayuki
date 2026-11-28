@@ -1,4 +1,9 @@
 import XCTest
+import CoreGraphics
+import ImageIO
+#if canImport(UIKit)
+import UIKit
+#endif
 @testable import Shirayuki
 
 /// Covers the memory profile parser, the three-tab shell, and the chat routing
@@ -152,4 +157,131 @@ final class MemoryAndFeedTests: XCTestCase {
         }
     }
     #endif
+
+    @MainActor
+    func testAppIconTokensProvideConsistentHeaderAndActionDimensions() {
+        XCTAssertEqual(AppIconTokens.headerBrandSize, 44)
+        XCTAssertEqual(AppIconTokens.headerActionButtonSize, 40)
+        XCTAssertEqual(AppIconTokens.scaledAssetSize(for: AppIconTokens.headerActionButtonSize), 18, accuracy: 0.01)
+        XCTAssertEqual(AppIconTokens.scaledGlyphSize(for: AppIconTokens.headerActionButtonSize), 16, accuracy: 0.01)
+        XCTAssertLessThan(AppIconTokens.compactHeaderRowHeight, AppIconTokens.headerRowHeight)
+    }
+
+    func testReaderZoomMathPinsPinchCentroidAndResetsBelowOne() {
+        let container = CGSize(width: 400, height: 800)
+        let center = CGPoint(x: container.width / 2, y: container.height / 2)
+        let anchor1 = CGPoint(x: 40, y: 60)
+
+        let pinch1 = ReaderZoomState.anchoredPinch(
+            baseScale: 1.0,
+            baseOffset: .zero,
+            magnification: 2.2,
+            anchorPoint: anchor1,
+            in: container
+        )
+        XCTAssertEqual(pinch1.scale, 2.2, accuracy: 0.001)
+        XCTAssertGreaterThan(pinch1.offset.width, 0)
+        XCTAssertGreaterThan(pinch1.offset.height, 0)
+
+        // The original unscaled point `anchor1` must remain at `anchor1` on screen.
+        let screenAfterPinch1 = CGPoint(
+            x: center.x + pinch1.scale * (anchor1.x - center.x) + pinch1.offset.width,
+            y: center.y + pinch1.scale * (anchor1.y - center.y) + pinch1.offset.height
+        )
+        XCTAssertEqual(screenAfterPinch1.x, anchor1.x, accuracy: 0.01)
+        XCTAssertEqual(screenAfterPinch1.y, anchor1.y, accuracy: 0.01)
+
+        // Chained pinch at a new anchor (bottom-right) must hold THAT anchor steady.
+        let anchor2 = CGPoint(x: 320, y: 640)
+        let imagePointUnderAnchor2 = CGPoint(
+            x: center.x + (anchor2.x - center.x - pinch1.offset.width) / pinch1.scale,
+            y: center.y + (anchor2.y - center.y - pinch1.offset.height) / pinch1.scale
+        )
+        let pinch2 = ReaderZoomState.anchoredPinch(
+            baseScale: pinch1.scale,
+            baseOffset: pinch1.offset,
+            magnification: 3.4 / 2.2,
+            anchorPoint: anchor2,
+            in: container
+        )
+        let screenAfterPinch2 = CGPoint(
+            x: center.x + pinch2.scale * (imagePointUnderAnchor2.x - center.x) + pinch2.offset.width,
+            y: center.y + pinch2.scale * (imagePointUnderAnchor2.y - center.y) + pinch2.offset.height
+        )
+        XCTAssertEqual(screenAfterPinch2.x, anchor2.x, accuracy: 0.01)
+        XCTAssertEqual(screenAfterPinch2.y, anchor2.y, accuracy: 0.01)
+
+        // Settling below 1x snaps back cleanly to 1.0x centered.
+        let settled = ReaderZoomState.settled(
+            scale: 0.92,
+            offset: CGSize(width: 48, height: 64),
+            in: container
+        )
+        XCTAssertEqual(settled, ReaderZoomState(scale: 1.0, offset: .zero))
+
+        // Off-center double tap zooms toward tap point rather than dead center.
+        let doubleTap = ReaderZoomState.toggledDoubleTap(
+            current: ReaderZoomState(),
+            tapPoint: CGPoint(x: 60, y: 120),
+            in: container
+        )
+        XCTAssertEqual(doubleTap.scale, ReaderZoomState.doubleTapScale, accuracy: 0.001)
+        XCTAssertGreaterThan(doubleTap.offset.width, 0)
+        XCTAssertGreaterThan(doubleTap.offset.height, 0)
+    }
+
+    func testBrandHeaderIllustrationPNGsHaveTransparentCorners() throws {
+        let assets = [
+            ("BrandTabHome", "brandtabhome"),
+            ("BrandTabChat", "brandtabchat"),
+            ("BrandTabProfile", "brandtabprofile"),
+            ("BrandChatHero", "brandchathero")
+        ]
+
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+
+        for (setName, base) in assets {
+            let pngURL = repoRoot
+                .appendingPathComponent("Shirayuki/Assets.xcassets/\(setName).imageset/\(base).png")
+
+            let cgImage: CGImage?
+            if FileManager.default.fileExists(atPath: pngURL.path),
+               let src = CGImageSourceCreateWithURL(pngURL as CFURL, nil) {
+                cgImage = CGImageSourceCreateImageAtIndex(src, 0, nil)
+            } else {
+                #if canImport(UIKit)
+                cgImage = UIImage(named: setName)?.cgImage
+                #else
+                cgImage = nil
+                #endif
+            }
+
+            let image = try XCTUnwrap(cgImage, "Missing image asset \(setName)")
+            let width = image.width
+            let height = image.height
+            var rgba = [UInt8](repeating: 0, count: width * height * 4)
+            let context = try XCTUnwrap(
+                CGContext(
+                    data: &rgba,
+                    width: width,
+                    height: height,
+                    bitsPerComponent: 8,
+                    bytesPerRow: width * 4,
+                    space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                )
+            )
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+
+            for (x, y) in [(0, 0), (width - 1, 0), (0, height - 1), (width - 1, height - 1)] {
+                let alpha = rgba[(y * width + x) * 4 + 3]
+                XCTAssertEqual(alpha, 0, "\(setName) corner (\(x),\(y)) should be transparent")
+            }
+
+            let centerAlpha = rgba[((height / 2) * width + (width / 2)) * 4 + 3]
+            XCTAssertGreaterThan(centerAlpha, 200, "\(setName) center artwork should be opaque")
+        }
+    }
 }

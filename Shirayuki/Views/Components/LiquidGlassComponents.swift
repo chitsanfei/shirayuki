@@ -6,6 +6,32 @@ extension Color {
     /// Soft mint used for illustrated icon borders and subtle glows.
     static let almaMintSoft = Color(red: 0.56, green: 0.89, blue: 0.74)
 }
+
+/// Shared sizing tokens for header illustrations, clear glass buttons, and chips
+/// so icons never use ad-hoc size compression across screens.
+nonisolated enum AppIconTokens {
+    static let headerRowHeight: CGFloat = 56
+    static let compactHeaderRowHeight: CGFloat = 48
+    static let headerBrandSize: CGFloat = 44
+    static let headerActionButtonSize: CGFloat = 40
+    static let headerActionAssetSize: CGFloat = 18
+    static let headerActionGlyphSize: CGFloat = 16
+    static let compactActionButtonSize: CGFloat = 38
+    static let feedRailButtonSize: CGFloat = 44
+    static let feedRailGlyphSize: CGFloat = 17
+    static let chipSymbolSize: CGFloat = 12
+    static let heroIllustrationSize: CGFloat = 84
+    static let startupBrandSize: CGFloat = 88
+    static let startupBrandCornerRadius: CGFloat = 24
+
+    static func scaledAssetSize(for buttonSize: CGFloat) -> CGFloat {
+        buttonSize * (headerActionAssetSize / headerActionButtonSize)
+    }
+
+    static func scaledGlyphSize(for buttonSize: CGFloat) -> CGFloat {
+        buttonSize * (headerActionGlyphSize / headerActionButtonSize)
+    }
+}
 import CoreGraphics
 
 // MARK: - Comic Cover Image
@@ -410,11 +436,21 @@ struct GlassCard<Content: View>: View {
     }
 }
 
-/// Circular glass control used over immersive imagery.
+private struct ClearGlassIconButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .contentShape(Circle())
+            .scaleEffect(configuration.isPressed ? 0.94 : 1.0)
+            .opacity(configuration.isPressed ? 0.76 : 1.0)
+            .animation(.easeOut(duration: 0.14), value: configuration.isPressed)
+    }
+}
+
+/// Circular glass control used over immersive imagery and adaptive tab headers.
 struct GlassIconButton: View {
     let systemImage: String
     var assetName: String? = nil
-    var size: CGFloat = 44
+    var size: CGFloat = AppIconTokens.headerActionButtonSize
     var tint: Color = .primary
     var badge: String?
     var fallbackTint: Color? = nil
@@ -423,18 +459,25 @@ struct GlassIconButton: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
+        let assetSide = AppIconTokens.scaledAssetSize(for: size)
+        let glyphSize = AppIconTokens.scaledGlyphSize(for: size)
+        let resolvedStroke = fallbackStroke
+            ?? Color.primary.opacity(colorScheme == .dark ? 0.24 : 0.14)
         Button(action: action) {
             ZStack {
+                Circle()
+                    .fill(Color.primary.opacity(0.001))
+
                 if let assetName {
                     Image(assetName)
                         .renderingMode(.template)
                         .resizable()
                         .scaledToFit()
-                        .frame(width: size * 0.42, height: size * 0.42)
+                        .frame(width: assetSide, height: assetSide)
                         .foregroundStyle(tint)
                 } else {
                     Image(systemName: systemImage)
-                        .font(.system(size: size * 0.38, weight: .semibold))
+                        .font(.system(size: glyphSize, weight: .semibold))
                         .foregroundStyle(tint)
                 }
                 if let badge {
@@ -443,22 +486,23 @@ struct GlassIconButton: View {
                         .foregroundStyle(.primary)
                         .padding(.horizontal, 4)
                         .padding(.vertical, 1)
-                        .almaGlassEffect(in: Capsule())
+                        .almaGlassEffect(in: Capsule(), variant: .clear)
                         .offset(y: size * 0.34)
                 }
             }
             .frame(width: size, height: size)
+            .contentShape(Circle())
             .almaGlassEffect(
                 in: Circle(),
-                interactive: true,
-                fallbackTint: fallbackTint
-                    ?? Color.white.opacity(colorScheme == .dark ? 0.08 : 0.18),
-                fallbackStroke: fallbackStroke
-                    ?? Color.white.opacity(colorScheme == .dark ? 0.22 : 0.55)
+                variant: .clear,
+                interactive: false,
+                fallbackFill: AnyShapeStyle(Color.clear),
+                fallbackTint: fallbackTint ?? .clear,
+                fallbackStroke: resolvedStroke
             )
-            .shadow(color: .black.opacity(0.18), radius: 10, x: 0, y: 5)
+            .shadow(color: .black.opacity(0.08), radius: 6, x: 0, y: 2)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ClearGlassIconButtonStyle())
     }
 }
 

@@ -9,9 +9,15 @@ struct ProfileView: View {
     @ObservedObject private var memory = UserMemoryStore.shared
     @ObservedObject private var imageQualityStore = AppImageQualityStore.shared
     @Environment(\.glassTabBarReservedHeight) private var tabBarReserved
-    @State private var showSettings = false
+    private enum ActiveSheet: String, Identifiable {
+        case settings
+        case memory
+
+        var id: String { rawValue }
+    }
+
+    @State private var activeSheet: ActiveSheet?
     @State private var showLogoutConfirmation = false
-    @State private var showMemorySheet = false
 
     var body: some View {
         NavigationStack {
@@ -59,19 +65,21 @@ struct ProfileView: View {
             .toolbar(.hidden, for: .navigationBar)
             #endif
         }
-        .sheet(isPresented: $showSettings) {
-            SettingsSheet()
-        }
-        .sheet(isPresented: $showMemorySheet) {
-            NavigationStack {
-                MemorySettingsView()
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button(localization.text("common.close")) {
-                                showMemorySheet = false
+        .sheet(item: $activeSheet) { sheet in
+            switch sheet {
+            case .settings:
+                SettingsSheet()
+            case .memory:
+                NavigationStack {
+                    MemorySettingsView()
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button(localization.text("common.close")) {
+                                    activeSheet = nil
+                                }
                             }
                         }
-                    }
+                }
             }
         }
         .confirmationDialog(
@@ -105,7 +113,7 @@ struct ProfileView: View {
                     GlassIconButton(
                         systemImage: "brain.head.profile",
                         assetName: "KubaiMemory",
-                        size: 40
+                        size: AppIconTokens.headerActionButtonSize
                     ) {
                         openMemory()
                     }
@@ -114,18 +122,19 @@ struct ProfileView: View {
                     GlassIconButton(
                         systemImage: "gearshape",
                         assetName: "KubaiSettings",
-                        size: 40
+                        size: AppIconTokens.headerActionButtonSize
                     ) {
-                        showSettings = true
+                        activeSheet = .settings
                     }
                     .accessibilityLabel(localization.text("profile.settings"))
+                    .accessibilityIdentifier("profileSettingsButton")
                 }
             }
         }
     }
 
     private func profileHeader(user: UserProfileResponse) -> some View {
-        ZStack(alignment: .bottomLeading) {
+        ZStack(alignment: .center) {
             if let avatarURL = user.avatar?.url, !avatarURL.isEmpty {
                 ComicCoverImage(url: avatarURL)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -148,46 +157,53 @@ struct ProfileView: View {
                 endPoint: .bottom
             )
 
-            HStack(alignment: .center, spacing: 15) {
+            VStack(alignment: .center, spacing: 8) {
                 avatarView(user: user)
+                    .accessibilityIdentifier("profileHeaderAvatar")
 
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(user.name.isEmpty ? localization.text("profile.unnamed") : user.name)
-                        .font(.system(size: 27, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
+                Text(user.name.isEmpty ? localization.text("profile.unnamed") : user.name)
+                    .font(.system(size: 24, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .multilineTextAlignment(.center)
+                    .accessibilityIdentifier("profileHeaderName")
 
-                    Text(localization.text("profile.levelExp", user.level, user.exp))
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.92))
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 3.5)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .overlay {
-                            Capsule().stroke(Color.white.opacity(0.22), lineWidth: 0.6)
-                        }
+                Text(localization.text("profile.levelExp", user.level, user.exp))
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.92))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .almaGlassEffect(
+                        in: Capsule(),
+                        variant: .clear,
+                        fallbackFill: AnyShapeStyle(Color.clear),
+                        fallbackTint: .clear,
+                        fallbackStroke: Color.white.opacity(0.26)
+                    )
 
-                    if !user.slogan.isEmpty {
-                        Text(user.slogan)
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(.white.opacity(0.76))
-                            .lineLimit(2)
-                    }
+                if !user.slogan.isEmpty {
+                    Text(user.slogan)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.white.opacity(0.80))
+                        .lineLimit(2)
+                        .multilineTextAlignment(.center)
                 }
-
-                Spacer(minLength: 0)
             }
             .padding(.horizontal, 20)
-            .padding(.bottom, 18)
+            .padding(.vertical, 20)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("profileIdentityStack")
         }
-        .frame(height: 196)
+        .frame(maxWidth: .infinity, minHeight: 208)
         .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 28, style: .continuous)
                 .stroke(Color.white.opacity(0.16), lineWidth: 0.8)
         }
         .shadow(color: .black.opacity(0.16), radius: 18, y: 8)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("profileHeaderCard")
     }
 
     private func avatarView(user: UserProfileResponse) -> some View {
@@ -384,7 +400,7 @@ struct ProfileView: View {
                 }
 
                 Button {
-                    showSettings = true
+                    activeSheet = .settings
                 } label: {
                     ProfileRowLabel(
                         icon: "gearshape.fill",
@@ -394,6 +410,7 @@ struct ProfileView: View {
                     )
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("profileAccountSettingsButton")
 
                 rowDivider
 
@@ -481,7 +498,7 @@ struct ProfileView: View {
     private func openMemory() {
         // NavigationLink is the primary path; the header shortcut presents the
         // same surface in a sheet so it stays one tap away.
-        showMemorySheet = true
+        activeSheet = .memory
     }
 }
 
@@ -583,11 +600,7 @@ struct SettingsSheet: View {
                         )
                     }
                     .accessibilityIdentifier("feedPreviewSettingsLink")
-                } header: {
-                    Text(localization.text("settings.recommendations"))
-                }
 
-                Section {
                     NavigationLink {
                         AgentSettingsView()
                     } label: {

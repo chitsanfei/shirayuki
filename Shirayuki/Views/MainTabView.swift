@@ -307,7 +307,9 @@ struct AgentUITestSurfaceHost: View {
             offlineOnly: true
         )
         reader.images = [
-            ChapterImage(uid: "fixture-image", id: "fixture-image", offlineURL: "fixture://image")
+            ChapterImage(uid: "fixture-image-1", id: "fixture-image-1", offlineURL: HomeUITestFixtures.portraitURL),
+            ChapterImage(uid: "fixture-image-2", id: "fixture-image-2", offlineURL: HomeUITestFixtures.landscapeURL),
+            ChapterImage(uid: "fixture-image-3", id: "fixture-image-3", offlineURL: HomeUITestFixtures.squareURL)
         ]
         reader.currentChapterTitle = chapter.title
         reader.showToolbar = true
@@ -348,6 +350,9 @@ struct AgentUITestSurfaceHost: View {
                     .accessibilityIdentifier("readerFixtureButton")
                 }
                 .padding(24)
+            }
+            .task {
+                await HomeUITestFixtures.ensureImagesSeeded()
             }
             .sheet(item: $presentedSurface) { surface in
                 switch surface {

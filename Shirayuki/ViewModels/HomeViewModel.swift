@@ -415,6 +415,19 @@ enum HomeUITestFixtures {
         ChapterImage(uid: "fixture-preview-3", id: "fixture-preview-3", offlineURL: squareURL)
     ]
 
+    static let userProfile = UserProfileResponse(
+        user: UserProfile(
+            id: "fixture-user-1",
+            name: "白雪测试员",
+            slogan: "漫画与清爽透明玻璃",
+            title: "骑士",
+            exp: 4_860,
+            level: 12,
+            avatar: ImageDetail(fileServer: "https://fixture.local", path: "square.png", originalName: "square.png"),
+            comicsUploaded: 3
+        )
+    )
+
     static func ensureImagesSeeded() async {
         guard !didSeedImages else { return }
         didSeedImages = true

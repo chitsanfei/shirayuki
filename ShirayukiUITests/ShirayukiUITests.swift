@@ -416,6 +416,105 @@ final class ShirayukiUITests: XCTestCase {
     }
 
     @MainActor
+    func testTransparentHeaderIconsCenteredProfileAndFlatSettings() throws {
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-test-home-layout"]
+        app.launch()
+
+        let header = element(app, id: "homeHeaderBlock")
+        XCTAssertTrue(header.waitForExistence(timeout: 5))
+        attachScreenshot(app, name: "After - Home Recommended")
+
+        tapModeChip(app, chipID: "homeModeChip.latest")
+        assertSectionTitle(app, expectedText: "最新")
+        attachScreenshot(app, name: "After - Home Latest")
+
+        selectRootTab(app, label: "对话", fallbackID: "glassTabBar.chat")
+        let chatPanel = element(app, id: "agentConversationPanel")
+        XCTAssertTrue(chatPanel.waitForExistence(timeout: 4))
+        attachScreenshot(app, name: "After - Chat Tab")
+
+        selectRootTab(app, label: "我的", fallbackID: "glassTabBar.profile")
+        let card = element(app, id: "profileHeaderCard")
+        let stack = element(app, id: "profileIdentityStack")
+        let avatar = element(app, id: "profileHeaderAvatar")
+        let name = element(app, id: "profileHeaderName")
+        XCTAssertTrue(card.waitForExistence(timeout: 4))
+        XCTAssertTrue(stack.waitForExistence(timeout: 3))
+        XCTAssertTrue(avatar.waitForExistence(timeout: 3))
+        XCTAssertTrue(name.waitForExistence(timeout: 3))
+
+        XCTAssertEqual(avatar.frame.midX, card.frame.midX, accuracy: 2.5, "Profile avatar not horizontally centered")
+        XCTAssertEqual(name.frame.midX, card.frame.midX, accuracy: 2.5, "Profile name not horizontally centered")
+        XCTAssertEqual(stack.frame.midX, card.frame.midX, accuracy: 2.5, "Profile identity stack not horizontally centered")
+        XCTAssertEqual(stack.frame.midY, card.frame.midY, accuracy: 3.5, "Profile identity stack not vertically centered")
+        attachScreenshot(app, name: "After - Profile Centered")
+
+        let settingsButton = app.buttons.matching(identifier: "profileSettingsButton").firstMatch
+        XCTAssertTrue(settingsButton.waitForExistence(timeout: 3))
+        settingsButton.tap()
+
+        XCTAssertTrue(app.buttons["memorySettingsLink"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["feedPreviewSettingsLink"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["agentSettingsLink"].waitForExistence(timeout: 3))
+        XCTAssertFalse(
+            app.staticTexts["推荐与记忆"].exists,
+            "Settings should not have a separate 推荐与记忆 section header"
+        )
+        attachScreenshot(app, name: "After - Settings Flat List")
+    }
+
+    @MainActor
+    func testReaderSingleImagePinchZoomFollowsAnchorWithoutScalingSiblings() throws {
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-test-agent-surfaces"]
+        app.launch()
+
+        let readerButton = app.buttons["readerFixtureButton"]
+        XCTAssertTrue(readerButton.waitForExistence(timeout: 5))
+        readerButton.tap()
+        XCTAssertTrue(app.otherElements["readerSurface"].waitForExistence(timeout: 5))
+
+        let page0 = element(app, id: "readerZoomPage.0")
+        let page1 = element(app, id: "readerZoomPage.1")
+        XCTAssertTrue(page0.waitForExistence(timeout: 4))
+        XCTAssertTrue(page1.waitForExistence(timeout: 4))
+        XCTAssertEqual(page1.value as? String, "scale:1.00,dx:0.0,dy:0.0")
+
+        // Double-tap near top-left corner and verify only page 0 zooms toward tap anchor.
+        let topLeftTap = page0.coordinate(withNormalizedOffset: CGVector(dx: 0.22, dy: 0.24))
+        topLeftTap.doubleTap()
+
+        let zoomedPredicate = NSPredicate(format: "value BEGINSWITH 'scale:2.'")
+        let zoomedExp = XCTNSPredicateExpectation(predicate: zoomedPredicate, object: page0)
+        XCTAssertEqual(XCTWaiter().wait(for: [zoomedExp], timeout: 3), .completed)
+
+        let metricsAfterTap = parseZoomMetrics(page0.value as? String)
+        XCTAssertGreaterThan(metricsAfterTap.scale, 2.0)
+        XCTAssertGreaterThan(metricsAfterTap.dx, 20.0)
+        XCTAssertGreaterThan(metricsAfterTap.dy, 20.0)
+        XCTAssertEqual(
+            page1.value as? String,
+            "scale:1.00,dx:0.0,dy:0.0",
+            "Sibling comic image must remain unscaled when page 0 is zoomed"
+        )
+        attachScreenshot(app, name: "After - Reader Single Image Zoom")
+
+        // Double-tap again to reset, then perform a two-finger pinch gesture on page 0.
+        topLeftTap.doubleTap()
+        let resetPredicate = NSPredicate(format: "value == 'scale:1.00,dx:0.0,dy:0.0'")
+        let resetExp = XCTNSPredicateExpectation(predicate: resetPredicate, object: page0)
+        XCTAssertEqual(XCTWaiter().wait(for: [resetExp], timeout: 3), .completed)
+
+        page0.pinch(withScale: 1.9, velocity: 1.1)
+        let pinchMetrics = parseZoomMetrics(page0.value as? String)
+        XCTAssertGreaterThan(pinchMetrics.scale, 1.3)
+        XCTAssertEqual(page1.value as? String, "scale:1.00,dx:0.0,dy:0.0")
+    }
+
+    @MainActor
     private func element(_ app: XCUIApplication, id: String) -> XCUIElement {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
     }
@@ -495,6 +594,36 @@ final class ShirayukiUITests: XCTestCase {
             header.frame.maxY + 4,
             "\(label): bottom chrome overlaps top header"
         )
+    }
+
+    @MainActor
+    private func selectRootTab(_ app: XCUIApplication, label: String, fallbackID: String) {
+        let tabButton = app.tabBars.buttons[label]
+        if tabButton.waitForExistence(timeout: 3) {
+            tabButton.tap()
+            return
+        }
+        let fallback = app.buttons.matching(identifier: fallbackID).firstMatch
+        XCTAssertTrue(fallback.waitForExistence(timeout: 3), "Missing tab \(label)")
+        fallback.tap()
+    }
+
+    private func parseZoomMetrics(_ rawValue: String?) -> (scale: Double, dx: Double, dy: Double) {
+        guard let rawValue else { return (1, 0, 0) }
+        var scale = 1.0
+        var dx = 0.0
+        var dy = 0.0
+        for part in rawValue.split(separator: ",") {
+            let pair = part.split(separator: ":")
+            guard pair.count == 2, let number = Double(pair[1]) else { continue }
+            switch pair[0] {
+            case "scale": scale = number
+            case "dx": dx = number
+            case "dy": dy = number
+            default: break
+            }
+        }
+        return (scale, dx, dy)
     }
 
     @MainActor

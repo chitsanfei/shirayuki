@@ -246,8 +246,10 @@ struct HomeRecommendedFeedView: View {
                                     .padding(.vertical, 4)
                                     .almaGlassEffect(
                                         in: Capsule(),
-                                        fallbackTint: Color.black.opacity(0.20),
-                                        fallbackStroke: Color.white.opacity(0.18)
+                                        variant: .clear,
+                                        fallbackFill: AnyShapeStyle(Color.clear),
+                                        fallbackTint: .clear,
+                                        fallbackStroke: Color.white.opacity(0.22)
                                     )
                             }
                         }
@@ -450,18 +452,20 @@ struct HomeRecommendedFeedView: View {
                             .tint(.white)
                     } else {
                         Image(systemName: systemImage)
-                            .font(.system(size: 17, weight: .semibold))
+                            .font(.system(size: AppIconTokens.feedRailGlyphSize, weight: .semibold))
                             .foregroundStyle(tint)
                     }
                 }
-                .frame(width: 44, height: 44)
+                .frame(width: AppIconTokens.feedRailButtonSize, height: AppIconTokens.feedRailButtonSize)
                 .almaGlassEffect(
                     in: Circle(),
+                    variant: .clear,
                     interactive: true,
-                    fallbackTint: Color.black.opacity(0.26),
-                    fallbackStroke: Color.white.opacity(0.22)
+                    fallbackFill: AnyShapeStyle(Color.clear),
+                    fallbackTint: .clear,
+                    fallbackStroke: Color.white.opacity(0.26)
                 )
-                .shadow(color: .black.opacity(0.28), radius: 9, y: 4)
+                .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
 
                 Text(label)
                     .font(.system(size: 9.5, weight: .semibold, design: .rounded))
@@ -469,6 +473,7 @@ struct HomeRecommendedFeedView: View {
                     .lineLimit(1)
             }
             .frame(width: 56)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(isBusy)
@@ -496,6 +501,7 @@ struct HomeRecommendedFeedView: View {
                 fallbackFill: AnyShapeStyle(Color.almaMint),
                 fallbackStroke: Color.white.opacity(0.24)
             )
+            .contentShape(Capsule())
             .shadow(color: .black.opacity(0.25), radius: 10, y: 4)
         }
         .buttonStyle(.plain)
@@ -518,10 +524,13 @@ struct HomeRecommendedFeedView: View {
             .padding(.vertical, 11)
             .almaGlassEffect(
                 in: Capsule(),
+                variant: .clear,
                 interactive: true,
-                fallbackTint: Color.black.opacity(0.26),
-                fallbackStroke: Color.white.opacity(0.24)
+                fallbackFill: AnyShapeStyle(Color.clear),
+                fallbackTint: .clear,
+                fallbackStroke: Color.white.opacity(0.26)
             )
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
     }

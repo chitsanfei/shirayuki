@@ -85,7 +85,7 @@ struct HomeModeSelector: View {
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: mode.systemImage)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: AppIconTokens.chipSymbolSize, weight: .semibold))
                 Text(mode.displayName)
                     .font(.system(size: 13, weight: .semibold, design: .rounded))
                     .lineLimit(1)
@@ -97,18 +97,18 @@ struct HomeModeSelector: View {
             .padding(.vertical, 7.5)
             .almaGlassEffect(
                 in: Capsule(style: .continuous),
+                variant: isSelected ? .regular : .clear,
                 tint: isSelected ? Color.almaMint.opacity(0.88) : nil,
                 interactive: true,
                 fallbackFill: isSelected
                     ? AnyShapeStyle(Color.almaMint.opacity(0.92))
-                    : AnyShapeStyle(Material.ultraThinMaterial),
-                fallbackTint: isSelected
-                    ? Color.clear
-                    : Color.black.opacity(style == .immersive ? 0.30 : 0.0),
+                    : AnyShapeStyle(Color.clear),
+                fallbackTint: .clear,
                 fallbackStroke: isSelected
                     ? Color.white.opacity(0.28)
-                    : Color.white.opacity(style == .immersive ? 0.24 : 0.18)
+                    : (style == .immersive ? Color.white.opacity(0.26) : Color.primary.opacity(0.14))
             )
+            .contentShape(Capsule(style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -125,7 +125,7 @@ struct HomeModeSelector: View {
         Button(action: action) {
             HStack(spacing: 6) {
                 Image(systemName: systemImage)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: AppIconTokens.chipSymbolSize, weight: .semibold))
                     .foregroundStyle(isActive ? Color.almaMint : chipForeground(isSelected: false))
                 Text(title)
                     .font(.system(size: 13, weight: .semibold, design: .rounded))
@@ -138,14 +138,16 @@ struct HomeModeSelector: View {
             .padding(.vertical, 7.5)
             .almaGlassEffect(
                 in: Capsule(style: .continuous),
-                tint: isActive ? Color.almaMint.opacity(0.32) : nil,
+                variant: .clear,
+                tint: isActive ? Color.almaMint.opacity(0.28) : nil,
                 interactive: true,
-                fallbackFill: AnyShapeStyle(Material.ultraThinMaterial),
-                fallbackTint: Color.black.opacity(style == .immersive ? 0.30 : 0.0),
+                fallbackFill: AnyShapeStyle(Color.clear),
+                fallbackTint: isActive ? Color.almaMint.opacity(0.16) : .clear,
                 fallbackStroke: isActive
                     ? Color.almaMint.opacity(0.75)
-                    : Color.white.opacity(style == .immersive ? 0.24 : 0.18)
+                    : (style == .immersive ? Color.white.opacity(0.26) : Color.primary.opacity(0.14))
             )
+            .contentShape(Capsule(style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(accessibilityID)
@@ -191,13 +193,11 @@ struct HomeHeaderBlock: View {
                     GlassIconButton(
                         systemImage: "magnifyingglass",
                         assetName: "KubaiSearch",
-                        size: isCompactHeight ? 36 : 40,
+                        size: AppIconTokens.headerActionButtonSize,
                         tint: style == .immersive ? .white : .primary,
-                        fallbackTint: style == .immersive
-                            ? Color.black.opacity(0.30)
-                            : nil,
+                        fallbackTint: .clear,
                         fallbackStroke: style == .immersive
-                            ? Color.white.opacity(0.24)
+                            ? Color.white.opacity(0.26)
                             : nil
                     ) {
                         onSearch()

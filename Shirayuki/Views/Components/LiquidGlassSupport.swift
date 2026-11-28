@@ -17,10 +17,16 @@ nonisolated enum LiquidGlassPlatform {
     }
 }
 
+/// Official Liquid Glass surface variant used across controls.
+nonisolated enum AlmaGlassVariant: Equatable, Sendable {
+    case regular
+    case clear
+}
+
 #if !os(visionOS)
 @available(iOS 26.0, macOS 26.0, tvOS 26.0, watchOS 26.0, *)
-private func resolvedGlass(tint: Color?, interactive: Bool) -> Glass {
-    var glass = Glass.regular
+private func resolvedGlass(variant: AlmaGlassVariant, tint: Color?, interactive: Bool) -> Glass {
+    var glass: Glass = variant == .clear ? .clear : .regular
     if let tint {
         glass = glass.tint(tint)
     }
@@ -33,32 +39,44 @@ private func resolvedGlass(tint: Color?, interactive: Bool) -> Glass {
 
 extension View {
     /// Applies the system Liquid Glass material in a shape. Falls back to the
-    /// ultra-thin material treatment before OS 26 and on visionOS.
+    /// ultra-thin material (or clear tint for `.clear`) before OS 26 and on visionOS.
     @ViewBuilder
     func almaGlassEffect<S: Shape>(
         in shape: S,
+        variant: AlmaGlassVariant = .regular,
         tint: Color? = nil,
         interactive: Bool = false,
-        fallbackFill: AnyShapeStyle = AnyShapeStyle(Material.ultraThinMaterial),
-        fallbackTint: Color = Color.white.opacity(0.06),
+        fallbackFill: AnyShapeStyle? = nil,
+        fallbackTint: Color? = nil,
         fallbackStroke: Color? = Color.white.opacity(0.18)
     ) -> some View {
+        let resolvedFill: AnyShapeStyle = fallbackFill ?? (
+            variant == .clear && tint == nil
+                ? AnyShapeStyle(Color.clear)
+                : AnyShapeStyle(Material.ultraThinMaterial)
+        )
+        let resolvedTint: Color = fallbackTint ?? (
+            variant == .clear ? Color.clear : Color.white.opacity(0.06)
+        )
         #if !os(visionOS)
         if #available(iOS 26.0, macOS 26.0, tvOS 26.0, watchOS 26.0, *) {
-            glassEffect(resolvedGlass(tint: tint, interactive: interactive), in: shape)
+            glassEffect(
+                resolvedGlass(variant: variant, tint: tint, interactive: interactive),
+                in: shape
+            )
         } else {
             fallbackGlassBackground(
                 in: shape,
-                fallbackFill: fallbackFill,
-                fallbackTint: fallbackTint,
+                fallbackFill: resolvedFill,
+                fallbackTint: resolvedTint,
                 fallbackStroke: fallbackStroke
             )
         }
         #else
         fallbackGlassBackground(
             in: shape,
-            fallbackFill: fallbackFill,
-            fallbackTint: fallbackTint,
+            fallbackFill: resolvedFill,
+            fallbackTint: resolvedTint,
             fallbackStroke: fallbackStroke
         )
         #endif

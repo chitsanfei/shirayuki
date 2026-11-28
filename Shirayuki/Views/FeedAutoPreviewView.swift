@@ -48,8 +48,10 @@ struct FeedAutoPreviewCounterBadge: View {
         .padding(.vertical, 6)
         .almaGlassEffect(
             in: Capsule(),
-            fallbackTint: Color.black.opacity(0.32),
-            fallbackStroke: Color.white.opacity(0.20)
+            variant: .clear,
+            fallbackFill: AnyShapeStyle(Color.clear),
+            fallbackTint: .clear,
+            fallbackStroke: Color.white.opacity(0.24)
         )
         .allowsHitTesting(false)
         .accessibilityElement(children: .combine)
@@ -74,8 +76,10 @@ struct FeedAutoPreviewLoadingBadge: View {
         .padding(.vertical, 7)
         .almaGlassEffect(
             in: Capsule(),
-            fallbackTint: Color.black.opacity(0.30),
-            fallbackStroke: Color.white.opacity(0.20)
+            variant: .clear,
+            fallbackFill: AnyShapeStyle(Color.clear),
+            fallbackTint: .clear,
+            fallbackStroke: Color.white.opacity(0.24)
         )
         .allowsHitTesting(false)
         .accessibilityElement(children: .combine)

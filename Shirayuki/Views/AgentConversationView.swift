@@ -192,10 +192,13 @@ struct AgentConversationView: View {
             ZStack {
                 Circle().fill(Color.almaMint.opacity(0.14))
                 Image(systemName: "sparkles")
-                    .font(.system(size: 17, weight: .bold))
+                    .font(.system(size: AppIconTokens.headerActionGlyphSize, weight: .bold))
                     .foregroundStyle(Color.almaMint)
             }
-            .frame(width: 38, height: 38)
+            .frame(
+                width: AppIconTokens.compactActionButtonSize,
+                height: AppIconTokens.compactActionButtonSize
+            )
 
             Text(localization.text("agent.title"))
                 .font(.system(size: 16, weight: .semibold))
@@ -234,18 +237,13 @@ struct AgentConversationView: View {
         label: String,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(.primary)
-                .frame(width: 40, height: 40)
-                .almaGlassEffect(
-                    in: Circle(),
-                    interactive: true,
-                    fallbackStroke: Color.white.opacity(0.16)
-                )
-        }
-        .buttonStyle(.plain)
+        GlassIconButton(
+            systemImage: systemImage,
+            size: presentation == .tab
+                ? AppIconTokens.headerActionButtonSize
+                : AppIconTokens.compactActionButtonSize,
+            action: action
+        )
         .accessibilityLabel(label)
     }
 
@@ -299,14 +297,12 @@ struct AgentConversationView: View {
         VStack(spacing: 14) {
             Image("BrandChatHero")
                 .resizable()
-                .scaledToFill()
-                .frame(width: 84, height: 84)
-                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
-                        .stroke(Color.almaMintSoft.opacity(0.78), lineWidth: 1)
-                }
-                .shadow(color: Color.almaMint.opacity(0.24), radius: 18, y: 8)
+                .scaledToFit()
+                .frame(
+                    width: AppIconTokens.heroIllustrationSize,
+                    height: AppIconTokens.heroIllustrationSize
+                )
+                .background(Color.clear)
 
             if presentation == .tab {
                 Text(localization.text("chat.empty.title"))

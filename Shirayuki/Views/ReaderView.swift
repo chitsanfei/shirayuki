@@ -204,11 +204,118 @@ private struct ReaderVerticalEdgePreferenceKey: PreferenceKey {
     }
 }
 
-/// Vertically scrolling reader with zoom and visible-page tracking.
+/// Pure per-page pinch/double-tap zoom state anchored around the gesture centroid.
+nonisolated struct ReaderZoomState: Equatable, Sendable {
+    static let minScale: CGFloat = 1.0
+    static let maxScale: CGFloat = 4.0
+    static let doubleTapScale: CGFloat = 2.5
+    static let rubberBandMinScale: CGFloat = 0.85
+
+    var scale: CGFloat = 1.0
+    var offset: CGSize = .zero
+
+    var isZoomed: Bool {
+        scale > 1.01
+    }
+
+    static func clampedOffset(
+        _ rawOffset: CGSize,
+        scale: CGFloat,
+        in containerSize: CGSize
+    ) -> CGSize {
+        guard scale > minScale, containerSize.width > 0, containerSize.height > 0 else {
+            return .zero
+        }
+        let maxX = containerSize.width * (scale - 1.0) / 2.0
+        let maxY = containerSize.height * (scale - 1.0) / 2.0
+        return CGSize(
+            width: min(max(rawOffset.width, -maxX), maxX),
+            height: min(max(rawOffset.height, -maxY), maxY)
+        )
+    }
+
+    static func anchoredPinch(
+        baseScale: CGFloat,
+        baseOffset: CGSize,
+        magnification: CGFloat,
+        anchorPoint: CGPoint,
+        in containerSize: CGSize
+    ) -> Self {
+        let safeBaseScale = max(baseScale, 0.001)
+        let targetScale = min(max(safeBaseScale * magnification, rubberBandMinScale), maxScale)
+        guard targetScale >= minScale else {
+            return Self(scale: targetScale, offset: .zero)
+        }
+        guard containerSize.width > 0, containerSize.height > 0 else {
+            return Self(scale: targetScale, offset: baseOffset)
+        }
+
+        let center = CGPoint(x: containerSize.width / 2.0, y: containerSize.height / 2.0)
+        let ratio = targetScale / safeBaseScale
+        let rawOffset = CGSize(
+            width: (anchorPoint.x - center.x) * (1.0 - ratio) + baseOffset.width * ratio,
+            height: (anchorPoint.y - center.y) * (1.0 - ratio) + baseOffset.height * ratio
+        )
+        let resolvedOffset = targetScale < safeBaseScale
+            ? clampedOffset(rawOffset, scale: targetScale, in: containerSize)
+            : rawOffset
+        return Self(scale: targetScale, offset: resolvedOffset)
+    }
+
+    static func panned(
+        scale: CGFloat,
+        baseOffset: CGSize,
+        translation: CGSize,
+        in containerSize: CGSize
+    ) -> CGSize {
+        clampedOffset(
+            CGSize(
+                width: baseOffset.width + translation.width,
+                height: baseOffset.height + translation.height
+            ),
+            scale: scale,
+            in: containerSize
+        )
+    }
+
+    static func settled(
+        scale: CGFloat,
+        offset: CGSize,
+        in containerSize: CGSize
+    ) -> Self {
+        guard scale > 1.02 else {
+            return Self(scale: minScale, offset: .zero)
+        }
+        let finalScale = min(max(scale, minScale), maxScale)
+        return Self(
+            scale: finalScale,
+            offset: clampedOffset(offset, scale: finalScale, in: containerSize)
+        )
+    }
+
+    static func toggledDoubleTap(
+        current: Self,
+        tapPoint: CGPoint,
+        in containerSize: CGSize
+    ) -> Self {
+        guard !current.isZoomed else {
+            return Self(scale: minScale, offset: .zero)
+        }
+        let expanded = anchoredPinch(
+            baseScale: minScale,
+            baseOffset: .zero,
+            magnification: doubleTapScale,
+            anchorPoint: tapPoint,
+            in: containerSize
+        )
+        return settled(scale: expanded.scale, offset: expanded.offset, in: containerSize)
+    }
+}
+
+/// Vertically scrolling reader with per-page pinch zoom and visible-page tracking.
 struct VerticalReader: View {
     @ObservedObject var viewModel: ReaderViewModel
-    @State private var scale: CGFloat = 1.0
-    @State private var lastScale: CGFloat = 1.0
+    @State private var zoomedPageIndex: Int?
     @State private var edgeMetrics = ReaderVerticalEdgeMetrics.zero
     @State private var isAtTop = false
     @State private var isAtBottom = false
@@ -224,36 +331,42 @@ struct VerticalReader: View {
                         verticalEdgeSentinel(isTop: true)
 
                         ForEach(Array(viewModel.images.enumerated()), id: \.element.uid) { index, image in
-                            ComicAsyncImage(
+                            ZoomableComicImage(
                                 url: image.url,
-                                offlineComicID: viewModel.comic.id,
-                                offlineChapterID: viewModel.currentChapter?.id,
-                                expectedOfflineImageCount: viewModel.images.count,
+                                comicID: viewModel.comic.id,
+                                chapterID: viewModel.currentChapter?.id,
+                                expectedImageCount: viewModel.images.count,
                                 forceOffline: viewModel.offlineOnly,
-                                maximumPixelDimension: 4_096
-                            )
-                                .aspectRatio(contentMode: .fit)
-                                .frame(maxWidth: .infinity)
-                                .scaleEffect(scale)
-                                .id(index)
-                                .background {
-                                    GeometryReader { pageGeometry in
-                                        Color.clear.preference(
-                                            key: ReaderPageFramePreferenceKey.self,
-                                            value: [
-                                                ReaderPageFrame(
-                                                    index: index,
-                                                    frame: pageGeometry.frame(in: .named("readerVerticalScroll"))
-                                                )
-                                            ]
-                                        )
-                                    }
+                                maximumPixelDimension: 4_096,
+                                pageIndex: index,
+                                sizing: .fitWidth,
+                                activeZoomedPage: $zoomedPageIndex
+                            ) {
+                                viewModel.toggleToolbar()
+                            }
+                            .id(index)
+                            .zIndex(zoomedPageIndex == index ? 20 : 0)
+                            .opacity(zoomedPageIndex != nil && zoomedPageIndex != index ? 0.15 : 1.0)
+                            .animation(.easeOut(duration: 0.18), value: zoomedPageIndex)
+                            .background {
+                                GeometryReader { pageGeometry in
+                                    Color.clear.preference(
+                                        key: ReaderPageFramePreferenceKey.self,
+                                        value: [
+                                            ReaderPageFrame(
+                                                index: index,
+                                                frame: pageGeometry.frame(in: .named("readerVerticalScroll"))
+                                            )
+                                        ]
+                                    )
                                 }
+                            }
                         }
 
                         verticalEdgeSentinel(isTop: false)
                     }
                 }
+                .scrollDisabled(zoomedPageIndex != nil)
                 .coordinateSpace(name: "readerVerticalScroll")
                 .onPreferenceChange(ReaderPageFramePreferenceKey.self) { frames in
                     updateCurrentPage(using: frames, viewportHeight: geometry.size.height)
@@ -266,6 +379,9 @@ struct VerticalReader: View {
                     } else {
                         isAtBottom = false
                     }
+                }
+                .onChange(of: viewModel.currentChapter?.id) { _, _ in
+                    zoomedPageIndex = nil
                 }
                 .onChange(of: viewModel.scrollTargetPage) { _, target in
                     guard let target else { return }
@@ -291,35 +407,9 @@ struct VerticalReader: View {
             }
         }
         .simultaneousGesture(
-            TapGesture(count: 2)
-                .onEnded {
-                    withAnimation(.spring(response: 0.3)) {
-                        scale = scale > 1.0 ? 1.0 : 2.0
-                    }
-                    lastScale = scale
-                }
-        )
-        .simultaneousGesture(
-            MagnificationGesture()
-                .onChanged { value in
-                    scale = lastScale * value
-                }
-                .onEnded { _ in
-                    if scale < 1.0 {
-                        withAnimation { scale = 1.0 }
-                    }
-                    lastScale = scale
-                }
-        )
-        .simultaneousGesture(
-            TapGesture()
-                .onEnded {
-                    viewModel.toggleToolbar()
-                }
-        )
-        .simultaneousGesture(
             DragGesture(minimumDistance: 8)
                 .onChanged { _ in
+                    guard zoomedPageIndex == nil else { return }
                     if !dragTracking {
                         dragTracking = true
                         dragStartedAtTop = isAtTop
@@ -335,6 +425,8 @@ struct VerticalReader: View {
                     dragTracking = false
                     dragStartedAtTop = false
                     dragStartedAtBottom = false
+
+                    guard zoomedPageIndex == nil else { return }
 
                     let dx = value.translation.width
                     let dy = value.translation.height
@@ -435,6 +527,7 @@ struct VerticalReader: View {
 /// Horizontally paged reader driven by programmatic selection.
 struct HorizontalReader: View {
     @ObservedObject var viewModel: ReaderViewModel
+    @State private var zoomedPageIndex: Int?
     @State private var dragStartPage: Int?
     
     var body: some View {
@@ -453,7 +546,10 @@ struct HorizontalReader: View {
                     chapterID: viewModel.currentChapter?.id,
                     expectedImageCount: viewModel.images.count,
                     forceOffline: viewModel.offlineOnly,
-                    maximumPixelDimension: 4_096
+                    maximumPixelDimension: 4_096,
+                    pageIndex: index,
+                    sizing: .fillContainer,
+                    activeZoomedPage: $zoomedPageIndex
                 ) {
                     viewModel.toggleToolbar()
                 }
@@ -463,10 +559,18 @@ struct HorizontalReader: View {
         #if os(iOS)
         .tabViewStyle(.page(indexDisplayMode: .never))
         #endif
+        .scrollDisabled(zoomedPageIndex != nil)
         .ignoresSafeArea()
+        .onChange(of: viewModel.currentPageIndex) { _, _ in
+            zoomedPageIndex = nil
+        }
+        .onChange(of: viewModel.currentChapter?.id) { _, _ in
+            zoomedPageIndex = nil
+        }
         .simultaneousGesture(
             DragGesture(minimumDistance: 8)
                 .onChanged { _ in
+                    guard zoomedPageIndex == nil else { return }
                     if viewModel.showToolbar {
                         viewModel.hideToolbar()
                     }
@@ -475,6 +579,7 @@ struct HorizontalReader: View {
         .simultaneousGesture(
             DragGesture(minimumDistance: 24)
                 .onChanged { _ in
+                    guard zoomedPageIndex == nil else { return }
                     if dragStartPage == nil {
                         dragStartPage = viewModel.currentPageIndex
                     }
@@ -482,6 +587,7 @@ struct HorizontalReader: View {
                 .onEnded { value in
                     let startPage = dragStartPage ?? viewModel.currentPageIndex
                     dragStartPage = nil
+                    guard zoomedPageIndex == nil else { return }
                     let dx = value.translation.width
                     let dy = value.translation.height
                     guard abs(dx) > 60,
@@ -509,82 +615,155 @@ struct HorizontalReader: View {
     }
 }
 
-/// Loads an offline-aware comic image and supports pinch zoom.
+/// Loads an offline-aware comic image and zooms solely that image around the
+/// active pinch centroid (or double-tap location).
 struct ZoomableComicImage: View {
+    enum Sizing {
+        case fillContainer
+        case fitWidth
+    }
+
     let url: String
     let comicID: String
     let chapterID: String?
     let expectedImageCount: Int
     let forceOffline: Bool
     let maximumPixelDimension: Int
+    let pageIndex: Int
+    var sizing: Sizing = .fillContainer
+    @Binding var activeZoomedPage: Int?
     let onSingleTap: () -> Void
-    
-    @State private var scale: CGFloat = 1.0
-    @State private var lastScale: CGFloat = 1.0
-    @State private var offset: CGSize = .zero
-    @State private var lastOffset: CGSize = .zero
-    
+
+    @State private var zoom = ReaderZoomState()
+    @State private var gestureBaseZoom: ReaderZoomState?
+    @State private var panBaseOffset: CGSize?
+    @State private var containerSize: CGSize = .zero
+
+    private var accessibilityZoomSummary: String {
+        String(
+            format: "scale:%.2f,dx:%.1f,dy:%.1f",
+            zoom.scale,
+            zoom.offset.width,
+            zoom.offset.height
+        )
+    }
+
     var body: some View {
-        ComicAsyncImage(
-            url: url,
-            offlineComicID: comicID,
-            offlineChapterID: chapterID,
-            expectedOfflineImageCount: expectedImageCount,
-            forceOffline: forceOffline,
-            maximumPixelDimension: maximumPixelDimension
-        )
-        .aspectRatio(contentMode: .fit)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .scaleEffect(scale)
-        .offset(offset)
+        ZStack {
+            ComicAsyncImage(
+                url: url,
+                offlineComicID: comicID,
+                offlineChapterID: chapterID,
+                expectedOfflineImageCount: expectedImageCount,
+                forceOffline: forceOffline,
+                maximumPixelDimension: maximumPixelDimension
+            )
+            .aspectRatio(contentMode: .fit)
+            .frame(maxWidth: .infinity, maxHeight: sizing == .fillContainer ? .infinity : nil)
+            .scaleEffect(zoom.scale, anchor: .center)
+            .offset(zoom.offset)
+        }
+        .frame(maxWidth: .infinity, maxHeight: sizing == .fillContainer ? .infinity : nil)
+        .background {
+            GeometryReader { proxy in
+                Color.clear
+                    .onAppear { containerSize = proxy.size }
+                    .onChange(of: proxy.size) { _, newSize in
+                        containerSize = newSize
+                    }
+            }
+        }
+        .contentShape(Rectangle())
         .gesture(
-            MagnificationGesture()
+            MagnifyGesture(minimumScaleDelta: 0.01)
                 .onChanged { value in
-                    scale = lastScale * value
+                    let base = gestureBaseZoom ?? zoom
+                    if gestureBaseZoom == nil {
+                        gestureBaseZoom = base
+                    }
+                    let updated = ReaderZoomState.anchoredPinch(
+                        baseScale: base.scale,
+                        baseOffset: base.offset,
+                        magnification: value.magnification,
+                        anchorPoint: value.startLocation,
+                        in: containerSize
+                    )
+                    zoom = updated
+                    syncActivePage(isZoomed: updated.isZoomed)
                 }
                 .onEnded { _ in
-                    if scale < 1.0 {
-                        withAnimation(.spring()) {
-                            scale = 1.0
-                            offset = .zero
-                        }
+                    gestureBaseZoom = nil
+                    let target = ReaderZoomState.settled(
+                        scale: zoom.scale,
+                        offset: zoom.offset,
+                        in: containerSize
+                    )
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                        zoom = target
                     }
-                    lastScale = scale
+                    syncActivePage(isZoomed: target.isZoomed)
                 }
         )
-        .simultaneousGesture(
-            DragGesture()
+        .highPriorityGesture(
+            DragGesture(minimumDistance: 2)
                 .onChanged { value in
-                    if scale > 1.0 {
-                        offset = CGSize(
-                            width: lastOffset.width + value.translation.width,
-                            height: lastOffset.height + value.translation.height
-                        )
+                    let base = panBaseOffset ?? zoom.offset
+                    if panBaseOffset == nil {
+                        panBaseOffset = base
                     }
+                    zoom.offset = ReaderZoomState.panned(
+                        scale: zoom.scale,
+                        baseOffset: base,
+                        translation: value.translation,
+                        in: containerSize
+                    )
                 }
                 .onEnded { _ in
-                    lastOffset = offset
-                }
+                    panBaseOffset = nil
+                },
+            including: zoom.isZoomed ? .all : .none
         )
-        .simultaneousGesture(
-            TapGesture(count: 2)
-                .onEnded {
-                    withAnimation(.spring(response: 0.3)) {
-                        if scale > 1.0 {
-                            scale = 1.0
-                            offset = .zero
-                            lastOffset = .zero
-                        } else {
-                            scale = 2.5
-                        }
-                        lastScale = scale
+        .gesture(
+            SpatialTapGesture(count: 2)
+                .onEnded { value in
+                    gestureBaseZoom = nil
+                    panBaseOffset = nil
+                    let target = ReaderZoomState.toggledDoubleTap(
+                        current: zoom,
+                        tapPoint: value.location,
+                        in: containerSize
+                    )
+                    withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
+                        zoom = target
                     }
+                    syncActivePage(isZoomed: target.isZoomed)
                 }
+                .exclusively(before: TapGesture().onEnded(onSingleTap))
         )
-        .simultaneousGesture(
-            TapGesture()
-                .onEnded(onSingleTap)
-        )
+        .onChange(of: activeZoomedPage) { _, active in
+            guard let active, active != pageIndex, zoom != ReaderZoomState() else { return }
+            gestureBaseZoom = nil
+            panBaseOffset = nil
+            withAnimation(.easeOut(duration: 0.18)) {
+                zoom = ReaderZoomState()
+            }
+        }
+        .onChange(of: url) { _, _ in
+            gestureBaseZoom = nil
+            panBaseOffset = nil
+            zoom = ReaderZoomState()
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("readerZoomPage.\(pageIndex)")
+        .accessibilityValue(accessibilityZoomSummary)
+    }
+
+    private func syncActivePage(isZoomed: Bool) {
+        if isZoomed {
+            activeZoomedPage = pageIndex
+        } else if activeZoomedPage == pageIndex {
+            activeZoomedPage = nil
+        }
     }
 }
 

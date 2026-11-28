@@ -375,11 +375,16 @@ private struct ReaderLaunchOverlay: View {
                         Image(systemName: "xmark")
                             .font(.system(size: 14, weight: .bold))
                             .foregroundStyle(.white)
-                            .frame(width: 38, height: 38)
+                            .frame(
+                                width: AppIconTokens.compactActionButtonSize,
+                                height: AppIconTokens.compactActionButtonSize
+                            )
                             .almaGlassEffect(
                                 in: Circle(),
+                                variant: .clear,
                                 interactive: true,
-                                fallbackTint: Color.black.opacity(0.32),
+                                fallbackFill: AnyShapeStyle(Color.clear),
+                                fallbackTint: .clear,
                                 fallbackStroke: Color.white.opacity(0.26)
                             )
                     }

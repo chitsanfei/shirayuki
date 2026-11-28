@@ -57,7 +57,11 @@ struct AppTabHeader<Trailing: View>: View {
             trailing
         }
         .frame(maxWidth: .infinity)
-        .frame(height: isCompactHeight ? 46 : 56)
+        .frame(
+            height: isCompactHeight
+                ? AppIconTokens.compactHeaderRowHeight
+                : AppIconTokens.headerRowHeight
+        )
         .padding(.top, 2)
         .padding(.bottom, isCompactHeight ? 4 : 6)
         .shadow(
@@ -70,21 +74,11 @@ struct AppTabHeader<Trailing: View>: View {
     }
 
     private var iconBadge: some View {
-        let side: CGFloat = isCompactHeight ? 38 : 44
-        let radius: CGFloat = isCompactHeight ? 11 : 13
-        return Image(brandImage)
+        Image(brandImage)
             .resizable()
-            .scaledToFill()
-            .frame(width: side, height: side)
-            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .stroke(
-                        Color.almaMintSoft.opacity(style == .overlay ? 0.82 : 0.62),
-                        lineWidth: 1
-                    )
-            }
-            .shadow(color: .black.opacity(0.16), radius: 8, y: 3)
+            .scaledToFit()
+            .frame(width: AppIconTokens.headerBrandSize, height: AppIconTokens.headerBrandSize)
+            .background(Color.clear)
             .accessibilityHidden(true)
     }
 

@@ -750,6 +750,10 @@ nonisolated struct SearchResponse: Decodable, Sendable {
 /// User response with convenience accessors for profile screens.
 nonisolated struct UserProfileResponse: Decodable, Sendable {
     let user: UserProfile
+
+    init(user: UserProfile) {
+        self.user = user
+    }
     
     var name: String { user.name }
     var email: String { user.email }
@@ -789,6 +793,42 @@ nonisolated struct UserProfile: Decodable, Sendable {
         case birthday, email, gender, name, slogan, title, verified, exp, level, characters, avatar, character, comicsUploaded
         case createdAt = "created_at"
         case isPunched
+    }
+
+    init(
+        id: String,
+        birthday: String = "",
+        email: String = "",
+        gender: String = "m",
+        name: String,
+        slogan: String = "",
+        title: String = "",
+        verified: Bool = false,
+        exp: Int = 0,
+        level: Int = 1,
+        characters: [String] = [],
+        createdAt: String = "",
+        avatar: ImageDetail? = nil,
+        isPunched: Bool = false,
+        character: String = "",
+        comicsUploaded: Int = 0
+    ) {
+        self.id = id
+        self.birthday = birthday
+        self.email = email
+        self.gender = gender
+        self.name = name
+        self.slogan = slogan
+        self.title = title
+        self.verified = verified
+        self.exp = exp
+        self.level = level
+        self.characters = characters
+        self.createdAt = createdAt
+        self.avatar = avatar
+        self.isPunched = isPunched
+        self.character = character
+        self.comicsUploaded = comicsUploaded
     }
     
     init(from decoder: Decoder) throws {

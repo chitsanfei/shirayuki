@@ -10,8 +10,8 @@ private typealias PlatformImage = NSImage
 
 /// Renders the bundled application icon with a configurable shape.
 struct AppBrandIcon: View {
-    var size: CGFloat = 88
-    var cornerRadius: CGFloat = 22
+    var size: CGFloat = AppIconTokens.startupBrandSize
+    var cornerRadius: CGFloat = AppIconTokens.startupBrandCornerRadius
 
     var body: some View {
         Group {

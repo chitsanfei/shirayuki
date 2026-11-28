@@ -16,6 +16,18 @@ final class ProfileViewModel: ObservableViewModel {
         isLoading = true
         errorMessage = nil
         defer { isLoading = false }
+
+        #if DEBUG
+        if HomeUITestFixtures.isEnabled {
+            await HomeUITestFixtures.ensureImagesSeeded()
+            userProfile = HomeUITestFixtures.userProfile
+            favorites = HomeUITestFixtures.comics
+            favoriteTotalCount = HomeUITestFixtures.comics.count
+            currentPage = 1
+            totalPages = 1
+            return
+        }
+        #endif
         
         let profileTask = Task { try await PicaAPIService.shared.fetchUserProfile() }
         let favoritesTask = Task { try await PicaAPIService.shared.fetchFavoriteComics(page: 1, sort: .dd) }
