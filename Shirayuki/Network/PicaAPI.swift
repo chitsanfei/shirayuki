@@ -382,6 +382,58 @@ nonisolated struct ComicDetail: Decodable, Identifiable, Sendable {
     let commentsCount: Int
     let isFavourite: Bool
     let isLiked: Bool
+
+    init(
+        id: String,
+        creator: Creator = .placeholder,
+        title: String,
+        description: String = "",
+        thumb: ImageDetail = .placeholder,
+        author: String? = nil,
+        categories: [String] = [],
+        chineseTeam: String = "",
+        tags: [String] = [],
+        pagesCount: Int = 0,
+        epsCount: Int = 0,
+        finished: Bool = false,
+        updatedAt: String = "",
+        createdAt: String = "",
+        allowDownload: Bool = true,
+        allowComment: Bool = true,
+        totalLikes: Int = 0,
+        totalViews: Int = 0,
+        totalComments: Int? = nil,
+        viewsCount: Int = 0,
+        likesCount: Int = 0,
+        commentsCount: Int = 0,
+        isFavourite: Bool = false,
+        isLiked: Bool = false
+    ) {
+        self.id = id
+        self.creator = creator
+        self.title = title
+        self.description = description
+        self.thumb = thumb
+        self.author = author
+        self.categories = categories
+        self.chineseTeam = chineseTeam
+        self.tags = tags
+        self.pagesCount = pagesCount
+        self.epsCount = epsCount
+        self.finished = finished
+        self.updatedAt = updatedAt
+        self.createdAt = createdAt
+        self.allowDownload = allowDownload
+        self.allowComment = allowComment
+        self.totalLikes = totalLikes
+        self.totalViews = totalViews
+        self.totalComments = totalComments
+        self.viewsCount = viewsCount
+        self.likesCount = likesCount
+        self.commentsCount = commentsCount
+        self.isFavourite = isFavourite
+        self.isLiked = isLiked
+    }
     
     enum CodingKeys: String, CodingKey {
         case id = "_id"

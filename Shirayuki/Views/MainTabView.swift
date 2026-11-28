@@ -202,6 +202,9 @@ struct MainTabView: View {
 
     private func autoRefreshMemoryIfNeeded() async {
         guard isAuthenticated else { return }
+        #if DEBUG
+        if ScreenshotMockMode.isEnabled { return }
+        #endif
         let memory = UserMemoryStore.shared
         guard memory.autoRefreshEnabled else { return }
         let language = AppLocalization.shared.language.promptName

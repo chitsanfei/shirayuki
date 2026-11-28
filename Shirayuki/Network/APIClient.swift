@@ -214,6 +214,11 @@ actor APIClient {
         query: [String: String]? = nil,
         bodyData: Data? = nil
     ) async throws -> T {
+        #if DEBUG
+        if ScreenshotMockMode.isEnabled {
+            throw APIError.serverError(503, "Network disabled in screenshot mock mode")
+        }
+        #endif
         try Task.checkCancellation()
 
         guard let baseURL = URL(string: baseURL),

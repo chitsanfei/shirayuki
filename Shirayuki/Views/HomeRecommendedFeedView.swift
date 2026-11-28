@@ -290,6 +290,7 @@ struct HomeRecommendedFeedView: View {
                         ) {
                             openReader(comic)
                         }
+                        .accessibilityIdentifier("feedPrimaryReadButton")
                         feedSecondaryButton(
                             title: localization.text("feed.ask"),
                             systemImage: "sparkles"

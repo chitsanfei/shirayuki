@@ -47,6 +47,20 @@ struct ShirayukiApp: App {
             AppRankDisplayStore.shared.setDisplay(.tags)
             AppRankDisplayStore.shared.setMaxTagCount(3)
         }
+        if ScreenshotMockMode.isEnabled {
+            localization.setLanguage(ScreenshotMockMode.preferredLanguage)
+            appearance.setThemeMode(ScreenshotMockMode.preferredTheme)
+            FeedAutoPreviewStore.shared.isEnabled = false
+            AppRankDisplayStore.shared.setDisplay(.tags)
+            AppRankDisplayStore.shared.setMaxTagCount(3)
+            AppReaderSettingsStore.shared.setReadMode(.vertical)
+            AppReaderSettingsStore.shared.setShowPageNumbers(true)
+            AppReaderSettingsStore.shared.setMenuLocked(false)
+            FeedPreferenceStore.shared.isPersonalizationEnabled = true
+            for comic in ScreenshotMockFixtures.recommendedComics {
+                ReaderProgressStore.shared.clearProgress(for: comic.id)
+            }
+        }
         #endif
         let sessions = FileAgentSessionRepository()
         let commands = AgentCommandService(

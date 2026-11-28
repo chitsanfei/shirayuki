@@ -20,6 +20,7 @@ struct HomeCategoriesView: View {
                 Text(localization.text("tab.categories"))
                     .font(.system(size: 28, weight: .bold, design: .rounded))
                     .padding(.horizontal, ComicGridLayout.horizontalPadding)
+                    .accessibilityIdentifier("homeCategoriesTitle")
 
                 content
             }

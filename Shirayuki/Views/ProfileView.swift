@@ -703,6 +703,7 @@ struct SettingsSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(localization.text("common.done")) { dismiss() }
+                        .accessibilityIdentifier("settingsDoneButton")
                 }
             }
         }

@@ -40,6 +40,11 @@ actor PicaAPIService {
     // MARK: - Categories
     /// Returns app-compatible categories, excluding web-only entries.
     func fetchCategories() async throws -> [PicaCategory] {
+        #if DEBUG
+        if ScreenshotMockMode.isEnabled {
+            return ScreenshotMockFixtures.categories
+        }
+        #endif
         let response: BaseResponse<CategoriesResponse> = try await APIClient.shared.request(.get, path: "categories")
         return response.data.categories.filter { !($0.isWeb == true) }
     }
@@ -47,6 +52,12 @@ actor PicaAPIService {
     // MARK: - Comics
     /// Fetches one page of comics matching the supplied query fields.
     func fetchComics(payload: ComicsPayload) async throws -> ComicsList {
+        #if DEBUG
+        if ScreenshotMockMode.isEnabled {
+            let docs = ScreenshotMockFixtures.comics(for: .latest)
+            return ComicsList(docs: docs, limit: docs.count, page: 1, pages: 1, total: docs.count)
+        }
+        #endif
         let response: BaseResponse<ComicsResponse> = try await APIClient.shared.request(
             .get,
             path: "comics",
@@ -57,11 +68,21 @@ actor PicaAPIService {
     
     /// Fetches complete metadata for one comic.
     func fetchComicDetail(id: String) async throws -> ComicDetail {
+        #if DEBUG
+        if ScreenshotMockMode.isEnabled {
+            return ScreenshotMockFixtures.comicDetail(id: id)
+        }
+        #endif
         let response: BaseResponse<ComicDetailsResponse> = try await APIClient.shared.request(.get, path: "comics/\(id)")
         return response.data.comic
     }
     /// Fetches one page of comments for a comic.
     func fetchComicComments(id: String, page: Int) async throws -> PicaCommentsPage {
+        #if DEBUG
+        if ScreenshotMockMode.isEnabled {
+            return ScreenshotMockFixtures.comments(comicID: id)
+        }
+        #endif
         let response: BaseResponse<PicaCommentsResponse> = try await APIClient.shared.request(
             .get,
             path: "comics/\(id)/comments",
@@ -139,6 +160,11 @@ actor PicaAPIService {
     
     /// Fetches and combines every chapter page for a comic.
     func fetchChapters(id: String) async throws -> [PicaChapter] {
+        #if DEBUG
+        if ScreenshotMockMode.isEnabled {
+            return ScreenshotMockFixtures.chapters(comicID: id)
+        }
+        #endif
         let url = "comics/\(id)/eps"
         let firstResponse: BaseResponse<ChaptersResponse> = try await APIClient.shared.request(
             .get,
@@ -161,6 +187,11 @@ actor PicaAPIService {
     
     /// Fetches and combines every image page for a chapter order.
     func fetchChapterImages(id: String, order: Int) async throws -> ([ChapterImage], String) {
+        #if DEBUG
+        if ScreenshotMockMode.isEnabled {
+            return ScreenshotMockFixtures.chapterImages(comicID: id, order: order)
+        }
+        #endif
         let url = "comics/\(id)/order/\(order)/pages"
         let firstResponse: BaseResponse<FetchChapterImagesResponse> = try await APIClient.shared.request(
             .get,
@@ -184,6 +215,11 @@ actor PicaAPIService {
     
     /// Fetches comics recommended for a detail page.
     func fetchRecommendations(id: String) async throws -> [ComicSummary] {
+        #if DEBUG
+        if ScreenshotMockMode.isEnabled {
+            return ScreenshotMockFixtures.recommendations(excluding: id)
+        }
+        #endif
         let response: BaseResponse<RecommendComics> = try await APIClient.shared.request(
             .get,
             path: "comics/\(id)/recommendation"
@@ -206,6 +242,19 @@ actor PicaAPIService {
     // MARK: - Search
     /// Searches comics and sends pagination through the URL query.
     func searchComics(keyword: String, page: Int = 1, sort: ComicSortType = .dd) async throws -> ComicsList {
+        #if DEBUG
+        if ScreenshotMockMode.isEnabled {
+            let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+            let docs = trimmed.isEmpty
+                ? ScreenshotMockFixtures.recommendedComics
+                : ScreenshotMockFixtures.recommendedComics.filter {
+                    $0.title.localizedCaseInsensitiveContains(trimmed)
+                        || $0.author.localizedCaseInsensitiveContains(trimmed)
+                        || $0.tags.contains(where: { $0.localizedCaseInsensitiveContains(trimmed) })
+                }
+            return ComicsList(docs: docs, limit: docs.count, page: 1, pages: 1, total: docs.count)
+        }
+        #endif
         let payload = SearchPayload(keyword: keyword, sort: sort)
         let response: BaseResponse<SearchResponse> = try await APIClient.shared.request(
             .post,
@@ -217,6 +266,11 @@ actor PicaAPIService {
     
     /// Fetches trending keywords used by search suggestions.
     func fetchHotSearchWords() async throws -> [String] {
+        #if DEBUG
+        if ScreenshotMockMode.isEnabled {
+            return ScreenshotMockFixtures.hotSearchWords
+        }
+        #endif
         let response: BaseResponse<HotSearchWordsResponse> = try await APIClient.shared.request(.get, path: "keywords")
         return response.data.keywords
     }
@@ -224,12 +278,23 @@ actor PicaAPIService {
     // MARK: - User
     /// Fetches the authenticated user's profile.
     func fetchUserProfile() async throws -> UserProfileResponse {
+        #if DEBUG
+        if ScreenshotMockMode.isEnabled {
+            return ScreenshotMockFixtures.userProfile
+        }
+        #endif
         let response: BaseResponse<UserProfileResponse> = try await APIClient.shared.request(.get, path: "users/profile")
         return response.data
     }
     
     /// Fetches one page of the authenticated user's favorite comics.
     func fetchFavoriteComics(page: Int = 1, sort: ComicSortType = .dd) async throws -> ComicsList {
+        #if DEBUG
+        if ScreenshotMockMode.isEnabled {
+            let docs = ScreenshotMockFixtures.recommendedComics
+            return ComicsList(docs: docs, limit: docs.count, page: 1, pages: 1, total: docs.count)
+        }
+        #endif
         let response: BaseResponse<ComicsResponse> = try await APIClient.shared.request(
             .get,
             path: "users/favourite",
@@ -268,6 +333,17 @@ actor PicaAPIService {
     // MARK: - Rank
     /// Fetches comics ranked within a selected time window.
     func fetchComicRank(type: ComicRankType) async throws -> ComicsList {
+        #if DEBUG
+        if ScreenshotMockMode.isEnabled {
+            let mode: HomeDisplayMode = switch type {
+            case .daily: .daily
+            case .weekly: .weekly
+            case .monthly: .monthly
+            }
+            let docs = ScreenshotMockFixtures.comics(for: mode)
+            return ComicsList(docs: docs, limit: docs.count, page: 1, pages: 1, total: docs.count)
+        }
+        #endif
         let response: BaseResponse<ComicRankResponse> = try await APIClient.shared.request(
             .get,
             path: "comics/leaderboard",
@@ -286,6 +362,12 @@ actor PicaAPIService {
     // MARK: - Random
     /// Fetches a random discovery collection.
     func fetchRandomComics() async throws -> ComicsList {
+        #if DEBUG
+        if ScreenshotMockMode.isEnabled {
+            let docs = ScreenshotMockFixtures.recommendedComics
+            return ComicsList(docs: docs, limit: docs.count, page: 1, pages: 1, total: docs.count)
+        }
+        #endif
         let response: BaseResponse<RandomComicsResponse> = try await APIClient.shared.request(.get, path: "comics/random")
         return response.data.comics
     }

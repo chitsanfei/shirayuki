@@ -65,6 +65,14 @@ final class HomeViewModel: ObservableViewModel {
             lastLoadedPageIDs = items.map(\.id)
             return
         }
+        if ScreenshotMockMode.isEnabled {
+            let items = ScreenshotMockFixtures.comics(for: mode)
+            comics = items
+            currentPage = 1
+            totalPages = 1
+            lastLoadedPageIDs = items.map(\.id)
+            return
+        }
         #endif
         seedPreferencesIfNeeded()
 

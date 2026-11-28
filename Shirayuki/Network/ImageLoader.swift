@@ -42,6 +42,14 @@ actor ImageLoader {
 
     /// Resolves the active route, then loads an image from memory, disk, or network.
     func loadImage(from urlString: String, quality: AppImageQuality) async throws -> Data? {
+        #if DEBUG
+        if ScreenshotMockMode.isEnabled {
+            if let data = ScreenshotMockFixtures.imageData(for: urlString) {
+                return data
+            }
+            throw URLError(.cannotLoadFromNetwork)
+        }
+        #endif
         let resolvedURLString = await MainActor.run {
             AppProxyStore.shared.selectedRule.imageURL(for: urlString)
         }

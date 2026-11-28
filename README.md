@@ -25,6 +25,14 @@ Shirayuki 是用 SwiftUI 编写的 PicACG（哔咔漫画）第三方客户端，
 
 ## 界面（v0.1.0）
 
+| 首页 · 推荐 | 首页 · 最新 | 首页 · 分类 |
+| :---: | :---: | :---: |
+| ![首页 - 推荐](./docs/screenshots/iphone-recommended.png) | ![首页 - 最新](./docs/screenshots/iphone-latest.png) | ![首页 - 分类](./docs/screenshots/iphone-categories.png) |
+
+| 我的 | 设置 | 漫画阅读器 |
+| :---: | :---: | :---: |
+| ![我的](./docs/screenshots/iphone-profile.png) | ![设置](./docs/screenshots/iphone-settings.png) | ![漫画阅读器](./docs/screenshots/iphone-reader.png) |
+
 - **首页 · 推荐**：全屏竖向瀑布流，上下滑动逐部浏览。候选池来自你喜欢的 tag（LLM 画像 + 本机收藏/阅读权重），每批随机抽取 tag 并打乱结果，没有上传时间顺序；还没有偏好时回退到随机榜单。点按漫画或「立即阅读」直接进入阅读页，并带一个推近式入场动画；「详情」按钮仍会打开详情。
 - **首页 · 最新 / 日榜 / 周榜 / 月榜**：使用统一的自适应栅格（`ComicGridLayout`）与等比例 `3:4` 封面卡片；iPhone 竖屏固定两列等宽等高、横屏与 iPad/Mac/visionOS 自动扩展列数，标题、作者、标签槽与底部统计基线严格对齐。模式栏依次是 推荐、最新、日榜、周榜、月榜、分类、记忆，并在切换时自动居中滚动到当前胶囊。
 - **首页 · 分类**：分类不再弹窗，直接在首页内嵌展示；顶部栏、左右边距与滚动边沿模糊效果与榜单、对话、我的保持一致，选择分类后进入一致的自适应漫画栅格。

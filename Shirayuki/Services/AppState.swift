@@ -33,6 +33,14 @@ final class AppState: ObservableObject {
             self.startupState = .readyAuthenticated
             return
         }
+        if ScreenshotMockMode.isEnabled {
+            self.token = "screenshot-mock-token"
+            self.isLoggedIn = true
+            self.isRestoringSession = false
+            self.userProfile = ScreenshotMockFixtures.userProfile
+            self.startupState = .readyAuthenticated
+            return
+        }
         #endif
         // Authentication tokens live only in Keychain. UserDefaults is read
         // once to migrate installations created by older app versions.
