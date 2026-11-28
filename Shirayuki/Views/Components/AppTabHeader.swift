@@ -45,7 +45,9 @@ struct AppTabHeader<Trailing: View>: View {
 
             trailing
         }
-        .padding(.top, 6)
+        .frame(height: 56)
+        .padding(.top, 2)
+        .padding(.bottom, 8)
         .shadow(
             color: style == .overlay ? Color.black.opacity(0.45) : .clear,
             radius: 8,
@@ -66,8 +68,11 @@ struct AppTabHeader<Trailing: View>: View {
                         endPoint: .bottomTrailing
                     )
                 )
-            Image(systemName: icon)
-                .font(.system(size: 19, weight: .bold))
+            Image(icon)
+                .renderingMode(.template)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 20, height: 20)
                 .foregroundStyle(.white)
         }
         .frame(width: 44, height: 44)
@@ -79,9 +84,9 @@ struct AppTabHeader<Trailing: View>: View {
 
     private var icon: String {
         switch tab {
-        case .home: return "house.fill"
-        case .chat: return "sparkles"
-        case .profile: return "person.fill"
+        case .home: return "KubaiHome"
+        case .chat: return "KubaiChat"
+        case .profile: return "KubaiProfile"
         }
     }
 

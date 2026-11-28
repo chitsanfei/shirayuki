@@ -360,6 +360,7 @@ struct GlassCard<Content: View>: View {
 /// Circular glass control used over immersive imagery.
 struct GlassIconButton: View {
     let systemImage: String
+    var assetName: String? = nil
     var size: CGFloat = 44
     var tint: Color = .primary
     var badge: String?
@@ -371,9 +372,18 @@ struct GlassIconButton: View {
     var body: some View {
         Button(action: action) {
             ZStack {
-                Image(systemName: systemImage)
-                    .font(.system(size: size * 0.38, weight: .semibold))
-                    .foregroundStyle(tint)
+                if let assetName {
+                    Image(assetName)
+                        .renderingMode(.template)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: size * 0.42, height: size * 0.42)
+                        .foregroundStyle(tint)
+                } else {
+                    Image(systemName: systemImage)
+                        .font(.system(size: size * 0.38, weight: .semibold))
+                        .foregroundStyle(tint)
+                }
                 if let badge {
                     Text(badge)
                         .font(.system(size: 9, weight: .bold, design: .rounded))

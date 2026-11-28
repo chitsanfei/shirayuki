@@ -18,7 +18,6 @@ struct ProfileView: View {
             VStack(spacing: 0) {
                 topBar
                     .padding(.horizontal, 18)
-                    .padding(.bottom, 8)
 
                 ScrollView {
                     VStack(spacing: 16) {
@@ -102,15 +101,25 @@ struct ProfileView: View {
             subtitle: localization.text("profile.subtitle")
         ) {
             LiquidGlassGroup(spacing: 10) {
-                GlassIconButton(systemImage: "brain.head.profile", size: 40) {
-                    openMemory()
-                }
-                .accessibilityLabel(localization.text("memory.title"))
+                HStack(spacing: 10) {
+                    GlassIconButton(
+                        systemImage: "brain.head.profile",
+                        assetName: "KubaiMemory",
+                        size: 40
+                    ) {
+                        openMemory()
+                    }
+                    .accessibilityLabel(localization.text("memory.title"))
 
-                GlassIconButton(systemImage: "gearshape", size: 40) {
-                    showSettings = true
+                    GlassIconButton(
+                        systemImage: "gearshape",
+                        assetName: "KubaiSettings",
+                        size: 40
+                    ) {
+                        showSettings = true
+                    }
+                    .accessibilityLabel(localization.text("profile.settings"))
                 }
-                .accessibilityLabel(localization.text("profile.settings"))
             }
         }
     }
@@ -305,26 +314,15 @@ struct ProfileView: View {
 
                 rowDivider
 
-                Menu {
-                    ForEach(AppImageQuality.allCases) { quality in
-                        Button {
-                            imageQualityStore.setImageQuality(quality)
-                        } label: {
-                            if imageQualityStore.imageQuality == quality {
-                                Label(quality.displayName, systemImage: "checkmark")
-                            } else {
-                                Text(quality.displayName)
-                            }
-                        }
-                    }
+                NavigationLink {
+                    ImageQualitySettingsView()
                 } label: {
                     ProfileRowLabel(
                         icon: "photo.stack",
                         tint: .orange,
                         title: localization.text("settings.imageQuality"),
                         subtitle: localization.text("profile.imageQuality.subtitle"),
-                        trailingText: imageQualityStore.imageQuality.displayName,
-                        showsChevron: false
+                        trailingText: imageQualityStore.imageQuality.displayName
                     )
                 }
                 .buttonStyle(.plain)
@@ -345,8 +343,8 @@ struct ProfileView: View {
 
                 rowDivider
 
-                Button {
-                    showSettings = true
+                NavigationLink {
+                    ReadingAppearanceMenuView()
                 } label: {
                     ProfileRowLabel(
                         icon: "book.pages.fill",

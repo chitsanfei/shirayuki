@@ -25,12 +25,12 @@ Shirayuki 是用 SwiftUI 编写的 PicACG（哔咔漫画）第三方客户端，
 
 ## 界面（v0.1.0）
 
-- **首页 · 推荐**：全屏竖向瀑布流，上下滑动逐部浏览。第一张从日 / 周 / 月榜随机抽取（记忆只轻微调整随机权重），后续内容每批都重新打乱，不按「最新」固定排序。点按漫画或「立即阅读」直接进入阅读页，并带一个推近式入场动画；「详情」按钮仍会打开详情。
+- **首页 · 推荐**：全屏竖向瀑布流，上下滑动逐部浏览。候选池来自你喜欢的 tag（LLM 画像 + 本机收藏/阅读权重），每批随机抽取 tag 并打乱结果，没有上传时间顺序；还没有偏好时回退到随机榜单。点按漫画或「立即阅读」直接进入阅读页，并带一个推近式入场动画；「详情」按钮仍会打开详情。
 - **首页 · 最新 / 日榜 / 周榜 / 月榜**：沿用原来的双列瀑布流布局与卡片。模式栏依次是 推荐、最新、日榜、周榜、月榜、分类、记忆。
 - **首页 · 分类**：分类不再弹窗，直接在首页内嵌展示；选择分类后进入与榜单一致的双列漫画流。
 - 首页、对话、我的共用同一套顶部标题：图标徽章、标题、副标题和右侧玻璃按钮的位置与字号一致。
 - **对话**：独立的 Agent 对话栏。可以让它搜索、打开漫画详情或直接开始阅读，搜索结果会以可点击卡片出现在对话里。
-- **我的**：账户资料、收藏、下载、个性化推荐开关、图片质量、内容过滤、阅读设置、记忆管理与退出登录。
+- **我的**：账户资料、收藏、下载、个性化推荐开关、独立的图片质量页、内容过滤、阅读与外观子页、记忆管理与退出登录。
 
 iOS 26 / 27 上使用系统原生 `TabView` 的 Liquid Glass 标签栏，以及 `glassEffect`、`GlassEffectContainer` 等官方接口；macOS 与旧版 iOS 保留一层材质回退。内容延伸到安全区，控件以玻璃胶囊浮在内容之上。
 
@@ -87,6 +87,8 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 ## 参考
 
+- [Kubai Icons](https://icons.kubai.design/)：三栏标题与操作按钮使用的线性图标（MIT）
+- [Beautiful UI](https://www.beautifului.dev/)：Agent 思考态、工具调用与确认卡的交互参考
 - [haka_comic](https://github.com/raoxwup/haka_comic)：接口实现、UI
 - [pica-go](https://github.com/niuhuan/pica-go)：评论写入、回复及删除/隐藏接口参考
 - [Apple Liquid Glass](https://developer.apple.com/documentation/SwiftUI/Landmarks-Building-an-app-with-Liquid-Glass)：UI

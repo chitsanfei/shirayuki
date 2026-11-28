@@ -16,6 +16,8 @@ final class HomeViewModel: ObservableViewModel {
     private var seenComicIDs: Set<String> = []
     private var didSeedPreferences = false
     private var loadToken = UUID()
+    private var lastRecommendedTag: String?
+    private let maximumRecommendedBatches = 24
 
     var navigationTitle: String {
         selectedMode.displayName
@@ -55,19 +57,10 @@ final class HomeViewModel: ObservableViewModel {
             var resolvedPages = totalPages
             switch mode {
             case .recommended:
-                let pool = try await loadLatestPages(
-                    startingAt: currentPage,
-                    count: reset ? 3 : 1
-                )
-                var poolDocs = pool.docs
-                if reset, let lead = await randomDiscoveryLead() {
-                    poolDocs.removeAll { $0.id == lead.id }
-                    incoming = [lead] + poolDocs.shuffled()
-                } else {
-                    incoming = poolDocs.shuffled()
-                }
-                resolvedPage = pool.page
-                resolvedPages = pool.pages
+                let batch = await loadRecommendedBatch(reset: reset)
+                incoming = batch.docs
+                resolvedPage = batch.page
+                resolvedPages = batch.pages
             case .latest:
                 let pool = try await loadLatestPages(
                     startingAt: currentPage,
@@ -143,33 +136,87 @@ final class HomeViewModel: ObservableViewModel {
         return (collected, lastPage, lastTotalPages)
     }
 
-    /// The recommended feed starts with one random comic from a rank, not the
-    /// newest item. Memory softly weights the random draw without making it
-    /// deterministic.
-    private func randomDiscoveryLead() async -> ComicSummary? {
+    /// Recommended comics come from the user's liked tags, never from the
+    /// latest stream. A random tag is sampled per batch and the results are
+    /// shuffled, so neither the first card nor the rest follows upload time.
+    private func loadRecommendedBatch(reset: Bool) async
+        -> (docs: [ComicSummary], page: Int, pages: Int) {
+        var selectedTags: [String] = []
+        let tagCount = reset ? 3 : 1
+        for _ in 0..<tagCount {
+            if let tag = randomRecommendedTag(avoiding: selectedTags.last ?? lastRecommendedTag) {
+                selectedTags.append(tag)
+            }
+        }
+
+        var collected: [ComicSummary] = []
+        for tag in selectedTags {
+            let payload = ComicsPayload(
+                page: 1,
+                c: nil,
+                s: .ld,
+                t: tag,
+                a: nil,
+                ct: nil,
+                ca: nil
+            )
+            if let result = try? await PicaAPIService.shared.fetchComics(payload: payload) {
+                collected.append(contentsOf: result.docs)
+            }
+        }
+
+        if !selectedTags.isEmpty {
+            lastRecommendedTag = selectedTags.last
+        }
+
+        if collected.isEmpty {
+            return await randomRankBatch()
+        }
+
+        var seen = Set<String>()
+        let unique = collected.filter { seen.insert($0.id).inserted }
+        let nextPage = min(max(currentPage, 1) + 1, maximumRecommendedBatches)
+        return (unique.shuffled(), max(currentPage, 1), nextPage)
+    }
+
+    private func randomRecommendedTag(avoiding: String?) -> String? {
+        let tags = recommendationTags()
+        guard !tags.isEmpty else { return nil }
+        let avoided = avoiding.map(FeedMemoryBias.normalize)
+        let fresh = tags.filter { FeedMemoryBias.normalize($0) != avoided }
+        return (fresh.isEmpty ? tags : fresh).randomElement()
+    }
+
+    private func recommendationTags() -> [String] {
+        guard FeedPreferenceStore.shared.isPersonalizationEnabled else { return [] }
+        let profile = UserMemoryStore.shared.profile
+        let disliked = Set((profile?.dislikedTags ?? []).map(FeedMemoryBias.normalize))
+        let learned = FeedPreferenceStore.shared.topTags(limit: 16).map(\.tag)
+        let candidates = (profile?.likedTags ?? []) + learned
+        var seen = Set<String>()
+        var result: [String] = []
+        for tag in candidates {
+            let display = tag.trimmingCharacters(in: .whitespacesAndNewlines)
+            let key = FeedMemoryBias.normalize(display)
+            guard !key.isEmpty,
+                  !disliked.contains(key),
+                  seen.insert(key).inserted else { continue }
+            result.append(display)
+        }
+        return result
+    }
+
+    /// Fallback when no tag preference exists yet: a shuffled random chart,
+    /// never the latest stream.
+    private func randomRankBatch() async -> (docs: [ComicSummary], page: Int, pages: Int) {
         let rankTypes: [ComicRankType] = [.daily, .weekly, .monthly]
         guard let type = rankTypes.randomElement(),
               let result = try? await PicaAPIService.shared.fetchComicRank(type: type),
               !result.docs.isEmpty else {
-            return nil
+            return ([], max(currentPage, 1), max(currentPage, 1))
         }
-        guard FeedPreferenceStore.shared.isPersonalizationEnabled else {
-            return result.docs.randomElement()
-        }
-        let memory = UserMemoryStore.shared.bias
-        let weights = result.docs.map { comic in
-            max(0.25, 1 + FeedPreferenceStore.shared.score(for: comic, memory: memory) * 0.12)
-        }
-        let total = weights.reduce(0, +)
-        guard total > 0 else { return result.docs.randomElement() }
-        var cursor = Double.random(in: 0..<total)
-        for (index, weight) in weights.enumerated() {
-            cursor -= weight
-            if cursor <= 0 {
-                return result.docs[index]
-            }
-        }
-        return result.docs.last
+        let nextPage = min(max(currentPage, 1) + 1, maximumRecommendedBatches)
+        return (result.docs.shuffled(), max(currentPage, 1), nextPage)
     }
 
     private func seedPreferencesIfNeeded() {

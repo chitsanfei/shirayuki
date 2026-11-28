@@ -1380,6 +1380,18 @@ nonisolated private enum AppLocalizationCatalog {
             .english: "The Agent request failed.",
             .japanese: "Agentのリクエストに失敗しました。"
         ],
+        "agent.toolCalls": [
+            .simplifiedChinese: "%d 个工具调用",
+            .traditionalChinese: "%d 個工具呼叫",
+            .english: "%d tool calls",
+            .japanese: "%d 件のツール呼び出し"
+        ],
+        "agent.confirm.subtitle": [
+            .simplifiedChinese: "执行前需要你的确认",
+            .traditionalChinese: "執行前需要你的確認",
+            .english: "Needs your approval before acting",
+            .japanese: "実行前に確認が必要です"
+        ],
         "agent.tool.search": [
             .simplifiedChinese: "搜索漫画",
             .traditionalChinese: "搜尋漫畫",

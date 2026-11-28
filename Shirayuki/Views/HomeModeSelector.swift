@@ -155,6 +155,7 @@ struct HomeHeaderBlock: View {
                 LiquidGlassGroup(spacing: 10) {
                     GlassIconButton(
                         systemImage: "magnifyingglass",
+                        assetName: "KubaiSearch",
                         size: 40,
                         tint: style == .immersive ? .white : .primary,
                         fallbackTint: style == .immersive

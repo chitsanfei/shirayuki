@@ -172,25 +172,26 @@ struct AgentConversationView: View {
             tab: .chat,
             subtitle: localization.text("chat.subtitle")
         ) {
-            HStack(spacing: 10) {
-                toolbarButton(
-                    systemImage: "square.and.pencil",
-                    label: localization.text("chat.history.new")
-                ) {
-                    runtime.requestNewSession()
-                }
-                .disabled(runtime.isSideEffectExecuting)
+            LiquidGlassGroup(spacing: 10) {
+                HStack(spacing: 10) {
+                    toolbarButton(
+                        systemImage: "square.and.pencil",
+                        label: localization.text("chat.history.new")
+                    ) {
+                        runtime.requestNewSession()
+                    }
+                    .disabled(runtime.isSideEffectExecuting)
 
-                toolbarButton(
-                    systemImage: "clock.arrow.circlepath",
-                    label: localization.text("settings.agent.history")
-                ) {
-                    showsHistory = true
+                    toolbarButton(
+                        systemImage: "clock.arrow.circlepath",
+                        label: localization.text("settings.agent.history")
+                    ) {
+                        showsHistory = true
+                    }
                 }
             }
         }
         .padding(.horizontal, 18)
-        .padding(.bottom, 10)
     }
 
     private var overlayHeader: some View {
@@ -272,13 +273,8 @@ struct AgentConversationView: View {
                     }
 
                     if runtime.isLoading {
-                        HStack(spacing: 10) {
-                            ProgressView().controlSize(.small)
-                            Text(localization.text("agent.loading"))
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding(.leading, 44)
+                        AgentThinkingRow(title: localization.text("agent.loading"))
+                            .padding(.leading, 44)
                     }
 
                     if let stateCode = runtime.stateCode {
@@ -310,12 +306,28 @@ struct AgentConversationView: View {
         VStack(spacing: 14) {
             ZStack {
                 Circle()
-                    .fill(Color.accentColor.opacity(0.10))
-                Image(systemName: "sparkles")
-                    .font(.system(size: 26, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                Color.accentColor.opacity(0.92),
+                                Color(red: 0.98, green: 0.55, blue: 0.72).opacity(0.78)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                Image("KubaiChat")
+                    .renderingMode(.template)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 28, height: 28)
+                    .foregroundStyle(.white)
             }
             .frame(width: 64, height: 64)
+            .overlay {
+                Circle().stroke(Color.white.opacity(0.28), lineWidth: 0.8)
+            }
+            .shadow(color: .black.opacity(0.16), radius: 10, y: 4)
 
             if presentation == .tab {
                 Text(localization.text("chat.empty.title"))
@@ -338,10 +350,11 @@ struct AgentConversationView: View {
                                 .foregroundStyle(.primary)
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 8)
-                                .background(.ultraThinMaterial, in: Capsule())
-                                .overlay {
-                                    Capsule().stroke(Color.white.opacity(0.24), lineWidth: 0.8)
-                                }
+                                .almaGlassEffect(
+                                    in: Capsule(),
+                                    interactive: true,
+                                    fallbackStroke: Color.white.opacity(0.24)
+                                )
                         }
                         .buttonStyle(.plain)
                         .disabled(runtime.isLoading)
@@ -366,7 +379,51 @@ struct AgentConversationView: View {
     private func sendSuggestion(_ text: String) {
         guard !runtime.isLoading else { return }
         runtime.input = text
+        sendCurrentInput()
+    }
+
+    private func sendCurrentInput() {
+        let trimmed = runtime.input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !runtime.isLoading else { return }
+        #if os(iOS)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        #endif
         runtime.send()
+    }
+
+    private func toolPresentation(_ name: String) -> (title: String, icon: String) {
+        switch name {
+        case "search": return (localization.text("agent.tool.search"), "magnifyingglass")
+        case "openComic": return (localization.text("agent.tool.open"), "book.closed")
+        case "startReading": return (localization.text("agent.tool.open"), "play.fill")
+        case "goToReaderPage": return (localization.text("agent.tool.readerPage"), "book.pages")
+        case "goToReaderChapter": return (localization.text("agent.tool.readerChapter"), "list.bullet")
+        case "currentPageContent": return (localization.text("agent.tool.currentPage"), "doc.text.magnifyingglass")
+        case "startDownload": return (localization.text("agent.tool.download"), "arrow.down.circle")
+        case "cancelDownload": return (localization.text("agent.tool.cancelDownload"), "xmark.circle")
+        case "setLiked": return (humanizedToolName(name), "heart")
+        case "setFavorited": return (humanizedToolName(name), "star")
+        case "commentPage", "mutateComment": return (humanizedToolName(name), "bubble.left")
+        case "favoritePage": return (humanizedToolName(name), "heart.text.square")
+        case "currentContext": return (humanizedToolName(name), "info.circle")
+        case "currentUser": return (humanizedToolName(name), "person.crop.circle")
+        case "offlineLibrary": return (humanizedToolName(name), "internaldrive")
+        case "downloadStatus": return (humanizedToolName(name), "arrow.down.circle")
+        case "deleteOfflineComic": return (humanizedToolName(name), "trash")
+        default: return (humanizedToolName(name), "wrench.and.screwdriver")
+        }
+    }
+
+    private func humanizedToolName(_ name: String) -> String {
+        var result = ""
+        for character in name {
+            if character.isUppercase, !result.isEmpty {
+                result.append(" ")
+            }
+            result.append(character)
+        }
+        guard let first = result.first else { return name }
+        return first.uppercased() + result.dropFirst()
     }
 
     @ViewBuilder
@@ -400,14 +457,23 @@ struct AgentConversationView: View {
                 }
 
                 if !envelope.toolCalls.isEmpty {
-                    FlowLayout(spacing: 6) {
-                        ForEach(envelope.toolCalls, id: \.id) { call in
-                            Label(call.name, systemImage: "wrench.and.screwdriver")
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 6)
-                                .background(Color.secondary.opacity(0.08), in: Capsule())
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(localization.text("agent.toolCalls", envelope.toolCalls.count))
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.tertiary)
+                        FlowLayout(spacing: 6) {
+                            ForEach(envelope.toolCalls, id: \.id) { call in
+                                let presentation = toolPresentation(call.name)
+                                Label(presentation.title, systemImage: presentation.icon)
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 6)
+                                    .almaGlassEffect(
+                                        in: Capsule(),
+                                        fallbackStroke: Color.white.opacity(0.10)
+                                    )
+                            }
                         }
                     }
                     .padding(.leading, 42)
@@ -528,26 +594,52 @@ struct AgentConversationView: View {
     }
 
     private func confirmation(_ suspension: AgentLoopSuspension) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Label(localization.text("agent.confirm.title"), systemImage: "checkmark.shield")
-                .font(.headline)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Image(systemName: "checkmark.shield.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.orange)
+                    .frame(width: 34, height: 34)
+                    .background(Color.orange.opacity(0.14), in: Circle())
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(localization.text("agent.confirm.title"))
+                        .font(.system(size: 15, weight: .semibold))
+                    Text(localization.text("agent.confirm.subtitle"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+
             confirmationDetails(suspension.preview)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
+                .padding(.leading, 44)
+
             HStack {
                 Button(localization.text("common.cancel"), role: .cancel) {
                     runtime.rejectPending()
                 }
+                .buttonStyle(.bordered)
+
                 Spacer()
+
                 Button(localization.text("common.confirm")) {
                     runtime.confirmPending()
                 }
                 .buttonStyle(.borderedProminent)
+                .tint(Color.accentColor)
             }
+            .padding(.leading, 44)
         }
         .padding(14)
-        .background(Color.orange.opacity(0.09))
-        .overlay(alignment: .top) { Divider() }
+        .almaGlassEffect(
+            in: RoundedRectangle(cornerRadius: 20, style: .continuous),
+            fallbackStroke: Color.white.opacity(0.14)
+        )
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
         .accessibilityIdentifier("agentConfirmationCard")
     }
 
@@ -606,7 +698,7 @@ struct AgentConversationView: View {
                 .padding(.vertical, 11)
                 .modifier(AgentComposerFieldBackground(isTab: presentation == .tab))
                 .accessibilityIdentifier("agentInput")
-                .onSubmit { runtime.send() }
+                .onSubmit { sendCurrentInput() }
 
                 if runtime.isLoading {
                     Button(action: runtime.stop) {
@@ -619,7 +711,7 @@ struct AgentConversationView: View {
                     .accessibilityIdentifier("agentStopButton")
                     .accessibilityLabel(localization.text("agent.stop"))
                 } else {
-                    Button(action: runtime.send) {
+                    Button(action: sendCurrentInput) {
                         Image(systemName: "arrow.up")
                             .font(.system(size: 17, weight: .bold))
                             .foregroundStyle(.white)
@@ -663,5 +755,51 @@ private struct AgentComposerFieldBackground: ViewModifier {
                 in: RoundedRectangle(cornerRadius: 18, style: .continuous)
             )
         }
+    }
+}
+
+/// Compact "thinking" primitive: animated agent mark, label, and elapsed time.
+private struct AgentThinkingRow: View {
+    let title: String
+    @State private var startedAt = Date()
+    @State private var pulsing = false
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.5)) { context in
+            HStack(spacing: 10) {
+                ZStack {
+                    Circle().fill(Color.accentColor.opacity(0.12))
+                    Image("KubaiChat")
+                        .renderingMode(.template)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 15, height: 15)
+                        .foregroundStyle(Color.accentColor)
+                        .opacity(pulsing ? 0.55 : 1)
+                        .animation(
+                            .easeInOut(duration: 0.9).repeatForever(autoreverses: true),
+                            value: pulsing
+                        )
+                }
+                .frame(width: 30, height: 30)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.system(size: 12.5, weight: .semibold))
+                    Text(String(format: "%.1fs", max(0, context.date.timeIntervalSince(startedAt))))
+                        .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 8)
+            .almaGlassEffect(
+                in: Capsule(),
+                fallbackStroke: Color.white.opacity(0.12)
+            )
+        }
+        .onAppear { pulsing = true }
     }
 }
