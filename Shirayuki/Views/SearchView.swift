@@ -60,12 +60,6 @@ struct SearchView: View {
             }
             .sheet(isPresented: $showFilters) {
                 SearchFiltersSheet(viewModel: viewModel)
-                    .agentSurfaceHost(
-                        context: .nonSettingsSheet(
-                            parent: pageContext,
-                            kind: "searchFilters"
-                        )
-                    )
             }
             .task {
                 guard viewModel.hotKeywords.isEmpty else { return }

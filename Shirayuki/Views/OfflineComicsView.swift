@@ -59,9 +59,6 @@ struct OfflineComicsView: View {
             OfflineDownloadSheet(record: record) { quality in
                 startDownload(record: record, quality: quality)
             }
-            .agentSurfaceHost(
-                context: .nonSettingsSheet(parent: .offlineLibrary, kind: "offlineDownload")
-            )
         }
         .agentPageContext(.offlineLibrary)
     }

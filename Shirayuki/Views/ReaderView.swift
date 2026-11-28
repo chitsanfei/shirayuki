@@ -73,15 +73,9 @@ struct ReaderView: View {
             #endif
             .sheet(isPresented: $showChapterSheet) {
                 ChapterListSheet(viewModel: viewModel)
-                    .agentSurfaceHost(
-                        context: .nonSettingsSheet(parent: readerContext, kind: "chapterList")
-                    )
             }
             .sheet(isPresented: $showReaderSettings) {
                 ReaderSettingsSheet(viewModel: viewModel)
-                    .agentSurfaceHost(
-                        context: .nonSettingsSheet(parent: readerContext, kind: "readerSettings")
-                    )
             }
             .task {
                 agentRuntime.registerReaderSurface(viewModel)

@@ -26,7 +26,7 @@ struct HomeRecommendedFeedView: View {
     let onShowMemory: () -> Void
 
     @State private var currentComicID: String?
-    @State private var commentsComic: ComicSummary?
+    @State private var commentsComicID: String?
     @State private var favoriteBusyIDs: Set<String> = []
     @State private var toastMessage: String?
     @State private var pageEnteredAt = Date()
@@ -82,20 +82,8 @@ struct HomeRecommendedFeedView: View {
         #if os(iOS)
         .toolbar(.hidden, for: .navigationBar)
         #endif
-        .sheet(item: $commentsComic) { comic in
-            NavigationStack {
-                ComicCommentsView(comicID: comic.id)
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button(localization.text("common.close")) {
-                                commentsComic = nil
-                            }
-                        }
-                    }
-            }
-            .agentSurfaceHost(
-                context: .nonSettingsSheet(parent: .tab(AppTab.home.rawValue), kind: "comments")
-            )
+        .navigationDestination(item: $commentsComicID) { comicID in
+            ComicCommentsView(comicID: comicID)
         }
         .glassToast(
             message: toastMessage,
@@ -301,7 +289,7 @@ struct HomeRecommendedFeedView: View {
                             label: localization.text("feed.comments")
                         ) {
                             interactedComicID = comic.id
-                            commentsComic = comic
+                            commentsComicID = comic.id
                         }
 
                         railButton(

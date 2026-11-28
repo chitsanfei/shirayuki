@@ -108,12 +108,6 @@ struct ComicDetailView: View {
             ) { quality, selectedChapters in
                 viewModel.startDownload(quality: quality, chapters: selectedChapters)
             }
-            .agentSurfaceHost(
-                context: .nonSettingsSheet(
-                    parent: .detail(comicID: comicId),
-                    kind: "downloadOptions"
-                )
-            )
         }
         .task(id: comicId) {
             await viewModel.loadDetail()

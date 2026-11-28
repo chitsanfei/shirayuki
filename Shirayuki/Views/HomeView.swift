@@ -73,15 +73,9 @@ struct HomeView: View {
         }
         .sheet(isPresented: $showsSearch) {
             SearchView(showsCloseButton: true)
-                .agentSurfaceHost(
-                    context: .nonSettingsSheet(parent: .tab(AppTab.home.rawValue), kind: "search")
-                )
         }
         .sheet(isPresented: $showsCategories) {
             CategoriesView(showsCloseButton: true)
-                .agentSurfaceHost(
-                    context: .nonSettingsSheet(parent: .tab(AppTab.home.rawValue), kind: "categories")
-                )
         }
         .sheet(isPresented: $showsMemory) {
             NavigationStack {

@@ -56,6 +56,7 @@ struct ComicCommentsView: View {
         }
 #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
         .toolbar(.hidden, for: .tabBar)
         #endif
         .task(id: requestID) {
@@ -99,9 +100,6 @@ struct ComicCommentsView: View {
                     }
             }
             .frame(minWidth: 320, minHeight: 400)
-            .agentSurfaceHost(
-                context: .nonSettingsSheet(parent: .detail(comicID: comicID), kind: "commentReplies")
-            )
         }
         .agentPageContext(.detail(comicID: comicID))
         .onDisappear { pageSwipe.reset() }
