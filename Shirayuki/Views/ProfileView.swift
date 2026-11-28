@@ -15,43 +15,47 @@ struct ProfileView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 16) {
-                    topBar
+            VStack(spacing: 0) {
+                topBar
+                    .padding(.horizontal, 18)
+                    .padding(.bottom, 8)
 
-                    if let user = viewModel.userProfile {
-                        profileHeader(user: user)
-                        statsRow(user: user)
-                    } else if viewModel.isLoading {
-                        GlassCard(cornerRadius: 28, padding: 24) {
-                            HStack(spacing: 12) {
-                                ProgressView()
-                                Text(localization.text("startup.loadingProfile"))
-                                    .font(.system(size: 14, weight: .medium))
-                                    .foregroundStyle(.secondary)
+                ScrollView {
+                    VStack(spacing: 16) {
+                        if let user = viewModel.userProfile {
+                            profileHeader(user: user)
+                            statsRow(user: user)
+                        } else if viewModel.isLoading {
+                            GlassCard(cornerRadius: 28, padding: 24) {
+                                HStack(spacing: 12) {
+                                    ProgressView()
+                                    Text(localization.text("startup.loadingProfile"))
+                                        .font(.system(size: 14, weight: .medium))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .frame(maxWidth: .infinity, minHeight: 120)
                             }
-                            .frame(maxWidth: .infinity, minHeight: 120)
+                        } else if let errorMessage = viewModel.errorMessage {
+                            errorCard(message: errorMessage)
                         }
-                    } else if let errorMessage = viewModel.errorMessage {
-                        errorCard(message: errorMessage)
+
+                        contentCard
+                        preferencesCard
+                        accountCard
+
+                        Text("Shirayuki \(SettingsViewModel.displayVersion(in: .main))")
+                            .font(.system(size: 11, weight: .medium, design: .rounded))
+                            .foregroundStyle(.tertiary)
+                            .padding(.top, 4)
                     }
-
-                    contentCard
-                    preferencesCard
-                    accountCard
-
-                    Text("Shirayuki \(SettingsViewModel.displayVersion(in: .main))")
-                        .font(.system(size: 11, weight: .medium, design: .rounded))
-                        .foregroundStyle(.tertiary)
-                        .padding(.top, 4)
+                    .padding(.horizontal, 18)
+                    .padding(.top, 8)
+                    .padding(.bottom, tabBarReserved + 20)
                 }
-                .padding(.horizontal, 18)
-                .padding(.top, 8)
-                .padding(.bottom, tabBarReserved + 20)
+                .scrollIndicators(.hidden)
+                .refreshable { await viewModel.loadProfile() }
             }
-            .scrollIndicators(.hidden)
             .background { AppGlassBackdrop() }
-            .refreshable { await viewModel.loadProfile() }
             #if os(iOS)
             .toolbar(.hidden, for: .navigationBar)
             #endif
@@ -93,23 +97,22 @@ struct ProfileView: View {
     // MARK: - Header
 
     private var topBar: some View {
-        HStack(spacing: 10) {
-            Text(localization.text("tab.profile"))
-                .font(.system(size: 30, weight: .bold, design: .rounded))
+        AppTabHeader(
+            tab: .profile,
+            subtitle: localization.text("profile.subtitle")
+        ) {
+            LiquidGlassGroup(spacing: 10) {
+                GlassIconButton(systemImage: "brain.head.profile", size: 40) {
+                    openMemory()
+                }
+                .accessibilityLabel(localization.text("memory.title"))
 
-            Spacer()
-
-            GlassIconButton(systemImage: "brain.head.profile", size: 40) {
-                openMemory()
+                GlassIconButton(systemImage: "gearshape", size: 40) {
+                    showSettings = true
+                }
+                .accessibilityLabel(localization.text("profile.settings"))
             }
-            .accessibilityLabel(localization.text("memory.title"))
-
-            GlassIconButton(systemImage: "gearshape", size: 40) {
-                showSettings = true
-            }
-            .accessibilityLabel(localization.text("profile.settings"))
         }
-        .padding(.top, 2)
     }
 
     private func profileHeader(user: UserProfileResponse) -> some View {

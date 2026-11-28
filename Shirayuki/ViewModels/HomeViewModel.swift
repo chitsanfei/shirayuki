@@ -61,12 +61,11 @@ final class HomeViewModel: ObservableViewModel {
                 )
                 var poolDocs = pool.docs
                 if reset, let lead = await randomDiscoveryLead() {
-                    if let leadIndex = poolDocs.firstIndex(where: { $0.id == lead.id }) {
-                        poolDocs.remove(at: leadIndex)
-                    }
-                    poolDocs.insert(lead, at: 0)
+                    poolDocs.removeAll { $0.id == lead.id }
+                    incoming = [lead] + poolDocs.shuffled()
+                } else {
+                    incoming = poolDocs.shuffled()
                 }
-                incoming = poolDocs
                 resolvedPage = pool.page
                 resolvedPages = pool.pages
             case .latest:

@@ -14,31 +14,33 @@ struct HomeLegacyGridView: View {
     let onSearch: () -> Void
     let onShowCategories: () -> Void
     let onShowMemory: () -> Void
+    var isCategoriesActive: Bool = false
+    var onModeSelected: ((HomeDisplayMode) -> Void)? = nil
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                HomeModeSelector(
-                    viewModel: viewModel,
-                    style: .standard,
-                    onShowCategories: onShowCategories,
-                    onShowMemory: onShowMemory
-                )
+        VStack(spacing: 0) {
+            HomeHeaderBlock(
+                viewModel: viewModel,
+                style: .standard,
+                isCategoriesActive: isCategoriesActive,
+                onSearch: onSearch,
+                onShowCategories: onShowCategories,
+                onShowMemory: onShowMemory,
+                onModeSelected: onModeSelected
+            )
+            .padding(.bottom, 8)
+
+            ScrollView {
                 comicsSection
+                    .padding(.top, 8)
+                    .padding(.bottom, tabBarReserved + 28)
             }
-            .padding(.vertical, 16)
-            .padding(.bottom, tabBarReserved + 28)
+            .scrollIndicators(.hidden)
+            .refreshable {
+                await viewModel.refresh()
+            }
         }
-        .scrollIndicators(.hidden)
         .background { AppGlassBackdrop() }
-        .navigationTitle(localization.text("home.title"))
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.large)
-        .toolbar(.visible, for: .navigationBar)
-        #endif
-        .refreshable {
-            await viewModel.refresh()
-        }
     }
 
     private var comicsSection: some View {
@@ -52,26 +54,14 @@ struct HomeLegacyGridView: View {
                 if viewModel.isLoading, !visibleComics.isEmpty {
                     ProgressView()
                 }
-                Button(action: onSearch) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 14, weight: .semibold))
-                        .frame(width: 34, height: 34)
-                        .almaGlassEffect(
-                            in: Circle(),
-                            interactive: true,
-                            fallbackStroke: Color.white.opacity(0.18)
-                        )
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(localization.text("tab.search"))
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 18)
 
             if let errorMessage = viewModel.errorMessage, visibleComics.isEmpty, !viewModel.isLoading {
                 contentErrorState(message: errorMessage)
             } else if viewModel.comics.isEmpty, viewModel.isLoading {
                 ComicSelectionGridSkeleton()
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, 18)
             } else if visibleComics.isEmpty {
                 emptyState(hiddenByFilter: viewModel.resultsHiddenAtTerminal(for: snapshot))
             } else {
@@ -96,7 +86,7 @@ struct HomeLegacyGridView: View {
                         Task { await viewModel.loadNextPage() }
                     }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, 18)
             }
 
             if viewModel.shouldLoadFilteredPage(for: snapshot) {
@@ -121,7 +111,7 @@ struct HomeLegacyGridView: View {
             }
         }
         .frame(maxWidth: .infinity, minHeight: 220)
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 18)
     }
 
     private func contentErrorState(message: String) -> some View {
@@ -141,6 +131,6 @@ struct HomeLegacyGridView: View {
             .buttonStyle(.borderedProminent)
         }
         .frame(maxWidth: .infinity, minHeight: 220)
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 18)
     }
 }

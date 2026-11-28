@@ -13,8 +13,10 @@ struct HomeModeSelector: View {
     @ObservedObject private var localization = AppLocalization.shared
     @ObservedObject private var memory = UserMemoryStore.shared
     var style: Style = .standard
+    var isCategoriesActive: Bool = false
     let onShowCategories: () -> Void
     let onShowMemory: () -> Void
+    var onModeSelected: ((HomeDisplayMode) -> Void)? = nil
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -26,7 +28,7 @@ struct HomeModeSelector: View {
                     utilityChip(
                         systemImage: "square.grid.2x2",
                         title: localization.text("tab.categories"),
-                        isActive: false,
+                        isActive: isCategoriesActive,
                         action: onShowCategories
                     )
                     utilityChip(
@@ -42,21 +44,23 @@ struct HomeModeSelector: View {
                             .padding(.leading, 4)
                     }
                 }
+                .fixedSize(horizontal: true, vertical: false)
             }
-            .padding(.horizontal, style == .immersive ? 18 : 16)
+            .padding(.horizontal, 18)
             .padding(.vertical, 1)
         }
         .scrollClipDisabled()
     }
 
     private func modeChip(_ mode: HomeDisplayMode) -> some View {
-        let isSelected = viewModel.selectedMode == mode
+        let isSelected = !isCategoriesActive && viewModel.selectedMode == mode
         return Button {
             if isSelected {
                 Task { await viewModel.refresh() }
             } else {
                 Task { await viewModel.selectMode(mode) }
             }
+            onModeSelected?(mode)
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: mode.systemImage)
@@ -64,7 +68,9 @@ struct HomeModeSelector: View {
                 Text(mode.displayName)
                     .font(.system(size: 13, weight: .semibold, design: .rounded))
                     .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
             }
+            .fixedSize(horizontal: true, vertical: false)
             .foregroundStyle(chipForeground(isSelected: isSelected))
             .padding(.horizontal, 14)
             .padding(.vertical, 7.5)
@@ -101,7 +107,9 @@ struct HomeModeSelector: View {
                 Text(title)
                     .font(.system(size: 13, weight: .semibold, design: .rounded))
                     .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
             }
+            .fixedSize(horizontal: true, vertical: false)
             .foregroundStyle(chipForeground(isSelected: false))
             .padding(.horizontal, 13)
             .padding(.vertical, 7.5)
@@ -122,5 +130,54 @@ struct HomeModeSelector: View {
     private func chipForeground(isSelected: Bool) -> Color {
         if isSelected { return .white }
         return style == .immersive ? .white : .primary
+    }
+}
+/// Unified 首页 header used by the recommended feed, the legacy grids, and the
+/// inline category page. The title row and mode rail stay in the same place.
+struct HomeHeaderBlock: View {
+    @ObservedObject var viewModel: HomeViewModel
+    @ObservedObject private var localization = AppLocalization.shared
+
+    var style: HomeModeSelector.Style = .standard
+    var isCategoriesActive: Bool = false
+    let onSearch: () -> Void
+    let onShowCategories: () -> Void
+    let onShowMemory: () -> Void
+    var onModeSelected: ((HomeDisplayMode) -> Void)? = nil
+
+    var body: some View {
+        VStack(spacing: 12) {
+            AppTabHeader(
+                tab: .home,
+                subtitle: localization.text("home.header.subtitle"),
+                style: style == .immersive ? .overlay : .standard
+            ) {
+                LiquidGlassGroup(spacing: 10) {
+                    GlassIconButton(
+                        systemImage: "magnifyingglass",
+                        size: 40,
+                        tint: style == .immersive ? .white : .primary,
+                        fallbackTint: style == .immersive
+                            ? Color.black.opacity(0.30)
+                            : nil,
+                        fallbackStroke: style == .immersive
+                            ? Color.white.opacity(0.24)
+                            : nil
+                    ) {
+                        onSearch()
+                    }
+                }
+            }
+            .padding(.horizontal, 18)
+
+            HomeModeSelector(
+                viewModel: viewModel,
+                style: style,
+                isCategoriesActive: isCategoriesActive,
+                onShowCategories: onShowCategories,
+                onShowMemory: onShowMemory,
+                onModeSelected: onModeSelected
+            )
+        }
     }
 }

@@ -20,8 +20,8 @@ struct HomeView: View {
     @State private var pageContentOwnerID = UUID()
     @State private var selectedComicId: String?
     @State private var showsSearch = false
-    @State private var showsCategories = false
     @State private var showsMemory = false
+    @State private var isCategoriesActive = false
     @State private var readerLaunch: ReaderLaunchState?
     @State private var readerSession: FeedReaderSession?
     @State private var readerTask: Task<Void, Never>?
@@ -38,30 +38,38 @@ struct HomeView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if viewModel.selectedMode == .recommended {
+                if isCategoriesActive {
+                    HomeCategoriesView(
+                        homeViewModel: viewModel,
+                        onSearch: { showsSearch = true },
+                        onShowMemory: { showsMemory = true },
+                        onModeSelected: { _ in isCategoriesActive = false }
+                    )
+                } else if viewModel.selectedMode == .recommended {
                     HomeRecommendedFeedView(
                         viewModel: viewModel,
                         onOpenReader: beginReader,
                         onOpenDetail: openDetail,
                         onSearch: { showsSearch = true },
-                        onShowCategories: { showsCategories = true },
-                        onShowMemory: { showsMemory = true }
+                        onShowCategories: { isCategoriesActive = true },
+                        onShowMemory: { showsMemory = true },
+                        isCategoriesActive: false,
+                        onModeSelected: { _ in isCategoriesActive = false }
                     )
                 } else {
                     HomeLegacyGridView(
                         viewModel: viewModel,
                         onOpenDetail: openDetail,
                         onSearch: { showsSearch = true },
-                        onShowCategories: { showsCategories = true },
-                        onShowMemory: { showsMemory = true }
+                        onShowCategories: { isCategoriesActive = true },
+                        onShowMemory: { showsMemory = true },
+                        isCategoriesActive: false,
+                        onModeSelected: { _ in isCategoriesActive = false }
                     )
                 }
             }
             #if os(iOS)
-            .toolbar(
-                viewModel.selectedMode == .recommended ? .hidden : .visible,
-                for: .navigationBar
-            )
+            .toolbar(.hidden, for: .navigationBar)
             .toolbar(isReaderActive ? .hidden : .visible, for: .tabBar)
             #endif
             .navigationDestination(item: $selectedComicId) { comicId in
@@ -73,9 +81,6 @@ struct HomeView: View {
         }
         .sheet(isPresented: $showsSearch) {
             SearchView(showsCloseButton: true)
-        }
-        .sheet(isPresented: $showsCategories) {
-            CategoriesView(showsCloseButton: true)
         }
         .sheet(isPresented: $showsMemory) {
             NavigationStack {
@@ -124,6 +129,7 @@ struct HomeView: View {
             publishAgentPageContent()
         }
         .onChange(of: viewModel.selectedMode) { _, _ in
+            isCategoriesActive = false
             publishAgentPageContent()
         }
         .onDisappear {

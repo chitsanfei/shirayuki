@@ -168,57 +168,28 @@ struct AgentConversationView: View {
     }
 
     private var tabHeader: some View {
-        HStack(spacing: 12) {
-            ZStack {
-                Circle()
-                    .fill(
-                        LinearGradient(
-                            colors: [
-                                Color.accentColor.opacity(0.42),
-                                Color(red: 0.98, green: 0.55, blue: 0.72).opacity(0.30)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                Image(systemName: "sparkles")
-                    .font(.system(size: 19, weight: .bold))
-                    .foregroundStyle(.white)
-            }
-            .frame(width: 44, height: 44)
-            .overlay {
-                Circle().stroke(Color.white.opacity(0.28), lineWidth: 0.8)
-            }
-            .shadow(color: .black.opacity(0.14), radius: 8, y: 3)
+        AppTabHeader(
+            tab: .chat,
+            subtitle: localization.text("chat.subtitle")
+        ) {
+            HStack(spacing: 10) {
+                toolbarButton(
+                    systemImage: "square.and.pencil",
+                    label: localization.text("chat.history.new")
+                ) {
+                    runtime.requestNewSession()
+                }
+                .disabled(runtime.isSideEffectExecuting)
 
-            VStack(alignment: .leading, spacing: 1) {
-                Text(localization.text("tab.chat"))
-                    .font(.system(size: 25, weight: .bold, design: .rounded))
-                    .foregroundStyle(.primary)
-                Text(localization.text("chat.subtitle"))
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(.secondary)
-            }
-
-            Spacer()
-
-            toolbarButton(
-                systemImage: "square.and.pencil",
-                label: localization.text("chat.history.new")
-            ) {
-                runtime.requestNewSession()
-            }
-            .disabled(runtime.isSideEffectExecuting)
-
-            toolbarButton(
-                systemImage: "clock.arrow.circlepath",
-                label: localization.text("settings.agent.history")
-            ) {
-                showsHistory = true
+                toolbarButton(
+                    systemImage: "clock.arrow.circlepath",
+                    label: localization.text("settings.agent.history")
+                ) {
+                    showsHistory = true
+                }
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 6)
+        .padding(.horizontal, 18)
         .padding(.bottom, 10)
     }
 
@@ -273,8 +244,12 @@ struct AgentConversationView: View {
             Image(systemName: systemImage)
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(.primary)
-                .frame(width: 36, height: 36)
-                .background(Color.secondary.opacity(0.10), in: Circle())
+                .frame(width: 40, height: 40)
+                .almaGlassEffect(
+                    in: Circle(),
+                    interactive: true,
+                    fallbackStroke: Color.white.opacity(0.16)
+                )
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)

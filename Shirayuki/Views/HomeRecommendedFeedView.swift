@@ -24,6 +24,8 @@ struct HomeRecommendedFeedView: View {
     let onSearch: () -> Void
     let onShowCategories: () -> Void
     let onShowMemory: () -> Void
+    var isCategoriesActive: Bool = false
+    var onModeSelected: ((HomeDisplayMode) -> Void)? = nil
 
     @State private var currentComicID: String?
     @State private var commentsComicID: String?
@@ -151,45 +153,15 @@ struct HomeRecommendedFeedView: View {
     // MARK: - Chrome
 
     private var topChrome: some View {
-        VStack(spacing: 12) {
-            HStack(alignment: .top, spacing: 10) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(localization.text("tab.home"))
-                        .font(.system(size: isCompactHeight ? 22 : 27, weight: .bold, design: .rounded))
-                    if !isCompactHeight {
-                        Text(localization.text("home.subtitle"))
-                            .font(.system(size: 11.5, weight: .medium))
-                            .opacity(0.72)
-                    }
-                }
-                .foregroundStyle(.white)
-                .shadow(color: .black.opacity(0.45), radius: 8, y: 2)
-
-                Spacer(minLength: 8)
-
-                LiquidGlassGroup(spacing: 10) {
-                    GlassIconButton(
-                        systemImage: "magnifyingglass",
-                        size: 40,
-                        tint: .white,
-                        fallbackTint: Color.black.opacity(0.30),
-                        fallbackStroke: Color.white.opacity(0.24)
-                    ) {
-                        onSearch()
-                    }
-                    .accessibilityIdentifier("homeSearchButton")
-                }
-            }
-
-            HomeModeSelector(
-                viewModel: viewModel,
-                style: .immersive,
-                onShowCategories: onShowCategories,
-                onShowMemory: onShowMemory
-            )
-        }
-        .padding(.horizontal, 18)
-        .padding(.top, 4)
+        HomeHeaderBlock(
+            viewModel: viewModel,
+            style: .immersive,
+            isCategoriesActive: isCategoriesActive,
+            onSearch: onSearch,
+            onShowCategories: onShowCategories,
+            onShowMemory: onShowMemory,
+            onModeSelected: onModeSelected
+        )
     }
 
     @ViewBuilder

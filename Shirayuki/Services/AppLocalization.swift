@@ -132,6 +132,18 @@ nonisolated private enum AppLocalizationCatalog {
             .english: "Couldn't open the reader. Try again.",
             .japanese: "リーダーを開けませんでした。再試行してください。"
         ],
+        "home.header.subtitle": [
+            .simplifiedChinese: "发现下一部想看的漫画",
+            .traditionalChinese: "發現下一部想看的漫畫",
+            .english: "Find your next read",
+            .japanese: "次に読む一冊を探す"
+        ],
+        "profile.subtitle": [
+            .simplifiedChinese: "账户与偏好",
+            .traditionalChinese: "帳戶與偏好",
+            .english: "Account & preferences",
+            .japanese: "アカウントと好み"
+        ],
         "home.subtitle": [
             .simplifiedChinese: "为你挑选的漫画",
             .traditionalChinese: "為你挑選的漫畫",
