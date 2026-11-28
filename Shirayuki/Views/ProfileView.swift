@@ -15,44 +15,44 @@ struct ProfileView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                topBar
-                    .padding(.horizontal, 18)
-
-                ScrollView {
-                    VStack(spacing: 16) {
-                        if let user = viewModel.userProfile {
-                            profileHeader(user: user)
-                            statsRow(user: user)
-                        } else if viewModel.isLoading {
-                            GlassCard(cornerRadius: 28, padding: 24) {
-                                HStack(spacing: 12) {
-                                    ProgressView()
-                                    Text(localization.text("startup.loadingProfile"))
-                                        .font(.system(size: 14, weight: .medium))
-                                        .foregroundStyle(.secondary)
-                                }
-                                .frame(maxWidth: .infinity, minHeight: 120)
+            ScrollView {
+                VStack(spacing: 16) {
+                    if let user = viewModel.userProfile {
+                        profileHeader(user: user)
+                        statsRow(user: user)
+                    } else if viewModel.isLoading {
+                        GlassCard(cornerRadius: 28, padding: 24) {
+                            HStack(spacing: 12) {
+                                ProgressView()
+                                Text(localization.text("startup.loadingProfile"))
+                                    .font(.system(size: 14, weight: .medium))
+                                    .foregroundStyle(.secondary)
                             }
-                        } else if let errorMessage = viewModel.errorMessage {
-                            errorCard(message: errorMessage)
+                            .frame(maxWidth: .infinity, minHeight: 120)
                         }
-
-                        contentCard
-                        preferencesCard
-                        accountCard
-
-                        Text("Shirayuki \(SettingsViewModel.displayVersion(in: .main))")
-                            .font(.system(size: 11, weight: .medium, design: .rounded))
-                            .foregroundStyle(.tertiary)
-                            .padding(.top, 4)
+                    } else if let errorMessage = viewModel.errorMessage {
+                        errorCard(message: errorMessage)
                     }
-                    .padding(.horizontal, 18)
-                    .padding(.top, 8)
-                    .padding(.bottom, tabBarReserved + 20)
+
+                    contentCard
+                    preferencesCard
+                    accountCard
+
+                    Text("Shirayuki \(SettingsViewModel.displayVersion(in: .main))")
+                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                        .foregroundStyle(.tertiary)
+                        .padding(.top, 4)
                 }
-                .scrollIndicators(.hidden)
-                .refreshable { await viewModel.loadProfile() }
+                .padding(.horizontal, ComicGridLayout.horizontalPadding)
+                .padding(.top, 8)
+                .padding(.bottom, tabBarReserved + 20)
+            }
+            .scrollIndicators(.hidden)
+            .refreshable { await viewModel.loadProfile() }
+            .almaTopBar {
+                topBar
+                    .padding(.horizontal, ComicGridLayout.horizontalPadding)
+                    .padding(.bottom, 6)
             }
             .background { AppTabBackground() }
             #if os(iOS)

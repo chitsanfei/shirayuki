@@ -18,39 +18,59 @@ struct HomeModeSelector: View {
     let onShowMemory: () -> Void
     var onModeSelected: ((HomeDisplayMode) -> Void)? = nil
 
+    private var activeChipID: String {
+        isCategoriesActive ? "utility.categories" : "mode.\(viewModel.selectedMode.rawValue)"
+    }
+
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            LiquidGlassGroup(spacing: 8) {
-                HStack(spacing: 8) {
-                    ForEach(HomeDisplayMode.allCases) { mode in
-                        modeChip(mode)
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                LiquidGlassGroup(spacing: 8) {
+                    HStack(spacing: 8) {
+                        ForEach(HomeDisplayMode.allCases) { mode in
+                            modeChip(mode)
+                                .id("mode.\(mode.rawValue)")
+                        }
+                        utilityChip(
+                            systemImage: "square.grid.2x2",
+                            title: localization.text("tab.categories"),
+                            isActive: isCategoriesActive,
+                            accessibilityID: "homeModeChip.categories",
+                            action: onShowCategories
+                        )
+                        .id("utility.categories")
+                        utilityChip(
+                            systemImage: "brain.head.profile",
+                            title: localization.text("profile.memory"),
+                            isActive: memory.hasProfile,
+                            accessibilityID: "homeModeChip.memory",
+                            action: onShowMemory
+                        )
+                        .id("utility.memory")
+                        if viewModel.isLoading {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(style == .immersive ? .white : Color.almaMint)
+                                .padding(.leading, 4)
+                        }
                     }
-                    utilityChip(
-                        systemImage: "square.grid.2x2",
-                        title: localization.text("tab.categories"),
-                        isActive: isCategoriesActive,
-                        action: onShowCategories
-                    )
-                    utilityChip(
-                        systemImage: "brain.head.profile",
-                        title: localization.text("profile.memory"),
-                        isActive: memory.hasProfile,
-                        action: onShowMemory
-                    )
-                    if viewModel.isLoading {
-                        ProgressView()
-                            .controlSize(.small)
-                            .tint(style == .immersive ? .white : Color.almaMint)
-                            .padding(.leading, 4)
-                    }
+                    .fixedSize(horizontal: true, vertical: false)
                 }
-                .fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 1)
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .scrollClipDisabled()
+            .accessibilityIdentifier("homeModeSelector")
+            .onAppear {
+                proxy.scrollTo(activeChipID, anchor: .center)
+            }
+            .onChange(of: activeChipID) { _, newID in
+                withAnimation(.easeInOut(duration: 0.22)) {
+                    proxy.scrollTo(newID, anchor: .center)
+                }
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .scrollClipDisabled()
     }
 
     private func modeChip(_ mode: HomeDisplayMode) -> some View {
@@ -92,12 +112,14 @@ struct HomeModeSelector: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityIdentifier("homeModeChip.\(mode.rawValue)")
     }
 
     private func utilityChip(
         systemImage: String,
         title: String,
         isActive: Bool,
+        accessibilityID: String,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
@@ -126,6 +148,7 @@ struct HomeModeSelector: View {
             )
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier(accessibilityID)
     }
 
     private func chipForeground(isSelected: Bool) -> Color {
@@ -138,6 +161,9 @@ struct HomeModeSelector: View {
 struct HomeHeaderBlock: View {
     @ObservedObject var viewModel: HomeViewModel
     @ObservedObject private var localization = AppLocalization.shared
+    #if os(iOS) || os(visionOS)
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    #endif
 
     var style: HomeModeSelector.Style = .standard
     var isCategoriesActive: Bool = false
@@ -146,8 +172,16 @@ struct HomeHeaderBlock: View {
     let onShowMemory: () -> Void
     var onModeSelected: ((HomeDisplayMode) -> Void)? = nil
 
+    private var isCompactHeight: Bool {
+        #if os(iOS) || os(visionOS)
+        verticalSizeClass == .compact
+        #else
+        false
+        #endif
+    }
+
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: isCompactHeight ? 6 : 10) {
             AppTabHeader(
                 tab: .home,
                 subtitle: localization.text("home.header.subtitle"),
@@ -157,7 +191,7 @@ struct HomeHeaderBlock: View {
                     GlassIconButton(
                         systemImage: "magnifyingglass",
                         assetName: "KubaiSearch",
-                        size: 40,
+                        size: isCompactHeight ? 36 : 40,
                         tint: style == .immersive ? .white : .primary,
                         fallbackTint: style == .immersive
                             ? Color.black.opacity(0.30)
@@ -168,6 +202,8 @@ struct HomeHeaderBlock: View {
                     ) {
                         onSearch()
                     }
+                    .accessibilityLabel(localization.text("tab.search"))
+                    .accessibilityIdentifier("homeSearchButton")
                 }
             }
             .padding(.horizontal, 18)
@@ -182,6 +218,8 @@ struct HomeHeaderBlock: View {
             )
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("homeHeaderBlock")
     }
 }
 

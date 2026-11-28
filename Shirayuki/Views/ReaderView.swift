@@ -16,9 +16,6 @@ struct ReaderView: View {
     /// Allows the feed to present the reader inline with a custom transition.
     /// When nil, the reader keeps the standard modal dismissal behavior.
     var onClose: (() -> Void)? = nil
-    /// Used when the feed presents the reader inline and the outer layer
-    /// already consumed the window safe area.
-    var safeAreaOverride: EdgeInsets? = nil
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject private var agentRuntime: AgentRuntime
@@ -27,7 +24,7 @@ struct ReaderView: View {
     
     var body: some View {
         GeometryReader { geometry in
-            let safeArea = safeAreaOverride ?? geometry.safeAreaInsets
+            let safeArea = geometry.safeAreaInsets
             ZStack {
                 Color.black.ignoresSafeArea()
                 
@@ -528,68 +525,66 @@ struct ZoomableComicImage: View {
     @State private var lastOffset: CGSize = .zero
     
     var body: some View {
-        GeometryReader { _ in
-            ComicAsyncImage(
-                url: url,
-                offlineComicID: comicID,
-                offlineChapterID: chapterID,
-                expectedOfflineImageCount: expectedImageCount,
-                forceOffline: forceOffline,
-                maximumPixelDimension: maximumPixelDimension
-            )
-                .aspectRatio(contentMode: .fit)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .scaleEffect(scale)
-                .offset(offset)
-                .gesture(
-                    MagnificationGesture()
-                        .onChanged { value in
-                            scale = lastScale * value
+        ComicAsyncImage(
+            url: url,
+            offlineComicID: comicID,
+            offlineChapterID: chapterID,
+            expectedOfflineImageCount: expectedImageCount,
+            forceOffline: forceOffline,
+            maximumPixelDimension: maximumPixelDimension
+        )
+        .aspectRatio(contentMode: .fit)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .scaleEffect(scale)
+        .offset(offset)
+        .gesture(
+            MagnificationGesture()
+                .onChanged { value in
+                    scale = lastScale * value
+                }
+                .onEnded { _ in
+                    if scale < 1.0 {
+                        withAnimation(.spring()) {
+                            scale = 1.0
+                            offset = .zero
                         }
-                        .onEnded { _ in
-                            if scale < 1.0 {
-                                withAnimation(.spring()) {
-                                    scale = 1.0
-                                    offset = .zero
-                                }
-                            }
-                            lastScale = scale
+                    }
+                    lastScale = scale
+                }
+        )
+        .simultaneousGesture(
+            DragGesture()
+                .onChanged { value in
+                    if scale > 1.0 {
+                        offset = CGSize(
+                            width: lastOffset.width + value.translation.width,
+                            height: lastOffset.height + value.translation.height
+                        )
+                    }
+                }
+                .onEnded { _ in
+                    lastOffset = offset
+                }
+        )
+        .simultaneousGesture(
+            TapGesture(count: 2)
+                .onEnded {
+                    withAnimation(.spring(response: 0.3)) {
+                        if scale > 1.0 {
+                            scale = 1.0
+                            offset = .zero
+                            lastOffset = .zero
+                        } else {
+                            scale = 2.5
                         }
-                )
-                .simultaneousGesture(
-                    DragGesture()
-                        .onChanged { value in
-                            if scale > 1.0 {
-                                offset = CGSize(
-                                    width: lastOffset.width + value.translation.width,
-                                    height: lastOffset.height + value.translation.height
-                                )
-                            }
-                        }
-                        .onEnded { _ in
-                            lastOffset = offset
-                        }
-                )
-                .simultaneousGesture(
-                    TapGesture(count: 2)
-                        .onEnded {
-                            withAnimation(.spring(response: 0.3)) {
-                                if scale > 1.0 {
-                                    scale = 1.0
-                                    offset = .zero
-                                    lastOffset = .zero
-                                } else {
-                                    scale = 2.5
-                                }
-                                lastScale = scale
-                            }
-                        }
-                )
-                .simultaneousGesture(
-                    TapGesture()
-                        .onEnded(onSingleTap)
-                )
-        }
+                        lastScale = scale
+                    }
+                }
+        )
+        .simultaneousGesture(
+            TapGesture()
+                .onEnded(onSingleTap)
+        )
     }
 }
 

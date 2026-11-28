@@ -268,6 +268,307 @@ final class ShirayukiUITests: XCTestCase {
         XCTAssertEqual(app.buttons.matching(identifier: "agentFloatingButton").count, 1)
     }
 
+    @MainActor
+    func testHomeRecommendedLayoutFullBleedNoOverlapNoBleedPortraitAndLandscape() throws {
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                XCUIDevice.shared.orientation = .portrait
+            }
+        }
+
+        // 1. Verify preview loading pill ("正在加载预览...") sits cleanly below mode chips.
+        XCUIDevice.shared.orientation = .portrait
+        let loadingApp = XCUIApplication()
+        loadingApp.launchArguments = ["--ui-test-home-layout", "--ui-test-preview-loading"]
+        loadingApp.launch()
+
+        let loadingBadge = element(loadingApp, id: "feedPreviewLoadingBadge")
+        let loadingModeSelector = element(loadingApp, id: "homeModeSelector")
+        XCTAssertTrue(loadingBadge.waitForExistence(timeout: 5))
+        XCTAssertTrue(loadingModeSelector.waitForExistence(timeout: 3))
+        XCTAssertGreaterThanOrEqual(
+            loadingBadge.frame.minY,
+            loadingModeSelector.frame.maxY + 2,
+            "Loading preview badge overlapped home mode selector in portrait"
+        )
+        attachScreenshot(loadingApp, name: "Home Recommended Loading Badge Portrait")
+
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(waitForLandscapeStability(loadingApp))
+        let landscapeLoadingBadge = element(loadingApp, id: "feedPreviewLoadingBadge")
+        let landscapeModeSelector = element(loadingApp, id: "homeModeSelector")
+        XCTAssertTrue(landscapeLoadingBadge.waitForExistence(timeout: 3))
+        XCTAssertGreaterThanOrEqual(
+            landscapeLoadingBadge.frame.minY,
+            landscapeModeSelector.frame.maxY + 2,
+            "Loading preview badge overlapped home mode selector in landscape"
+        )
+        attachScreenshot(loadingApp, name: "Home Recommended Loading Badge Landscape")
+        loadingApp.terminate()
+
+        // 2. Verify full-bleed cover/preview, zero next-page bleed, and zero UI overlap.
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-test-home-layout"]
+        app.launch()
+
+        assertRecommendedPageFitsFullScreenWithoutBleedOrOverlap(
+            app: app,
+            activeComicID: "fixture-comic-1",
+            neighborComicIDs: ["fixture-comic-2"],
+            label: "Portrait Page 1"
+        )
+        attachScreenshot(app, name: "Home Recommended Full-Bleed Portrait Page 1")
+
+        // Swipe up cleanly to advance to page 2.
+        let scroll = element(app, id: "recommendedFeedScroll")
+        XCTAssertTrue(scroll.waitForExistence(timeout: 3))
+        scroll.swipeUp()
+
+        let page2 = element(app, id: "feedPage.fixture-comic-2")
+        XCTAssertTrue(page2.waitForExistence(timeout: 4))
+        assertRecommendedPageFitsFullScreenWithoutBleedOrOverlap(
+            app: app,
+            activeComicID: "fixture-comic-2",
+            neighborComicIDs: ["fixture-comic-1", "fixture-comic-3"],
+            label: "Portrait Page 2"
+        )
+        attachScreenshot(app, name: "Home Recommended Full-Bleed Portrait Page 2")
+
+        // Rotate to landscape and assert adaptive bottom chrome + full-bleed geometry.
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(waitForLandscapeStability(app))
+        assertRecommendedPageFitsFullScreenWithoutBleedOrOverlap(
+            app: app,
+            activeComicID: "fixture-comic-2",
+            neighborComicIDs: ["fixture-comic-1", "fixture-comic-3"],
+            label: "Landscape Page 2"
+        )
+        attachScreenshot(app, name: "Home Recommended Full-Bleed Landscape")
+    }
+
+    @MainActor
+    func testHomeModesHeaderAndGridRowAlignmentPortraitAndLandscape() throws {
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                XCUIDevice.shared.orientation = .portrait
+            }
+        }
+
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-test-home-layout"]
+        app.launch()
+
+        let recommendedHeader = element(app, id: "homeHeaderBlock")
+        XCTAssertTrue(recommendedHeader.waitForExistence(timeout: 5))
+        let baselineHeaderFrame = recommendedHeader.frame
+
+        // Switch to 最新 and verify identical header placement + equal-height 2-column row 0.
+        tapModeChip(app, chipID: "homeModeChip.latest")
+        let latestTitle = element(app, id: "homeGridSectionTitle")
+        XCTAssertTrue(latestTitle.waitForExistence(timeout: 4))
+        assertHeaderAligned(app, baseline: baselineHeaderFrame, modeName: "最新")
+        assertComicGridRowAligned(
+            app,
+            cardIDs: ["fixture-comic-1", "fixture-comic-2"],
+            modeName: "最新 Portrait"
+        )
+        attachScreenshot(app, name: "Home Latest Grid Portrait")
+
+        // Switch to 日榜 (0-tag vs 3-tag cards) and verify identical row alignment.
+        tapModeChip(app, chipID: "homeModeChip.daily")
+        assertSectionTitle(app, expectedText: "日榜")
+        assertHeaderAligned(app, baseline: baselineHeaderFrame, modeName: "日榜")
+        assertComicGridRowAligned(
+            app,
+            cardIDs: ["fixture-comic-1", "fixture-comic-2"],
+            modeName: "日榜 Portrait"
+        )
+        attachScreenshot(app, name: "Home Daily Rank Grid Portrait")
+
+        // Switch to 分类 and verify header alignment + equal-height category tiles.
+        tapModeChip(app, chipID: "homeModeChip.categories")
+        let cat1 = element(app, id: "categoryGridCard.cat-1")
+        let cat2 = element(app, id: "categoryGridCard.cat-2")
+        let cat3 = element(app, id: "categoryGridCard.cat-3")
+        XCTAssertTrue(cat1.waitForExistence(timeout: 4))
+        XCTAssertTrue(cat2.waitForExistence(timeout: 3))
+        XCTAssertTrue(cat3.waitForExistence(timeout: 3))
+        assertHeaderAligned(app, baseline: baselineHeaderFrame, modeName: "分类")
+        XCTAssertEqual(cat1.frame.minY, cat2.frame.minY, accuracy: 2.0)
+        XCTAssertEqual(cat1.frame.minY, cat3.frame.minY, accuracy: 2.0)
+        XCTAssertEqual(cat1.frame.height, cat2.frame.height, accuracy: 2.0)
+        XCTAssertEqual(cat1.frame.height, cat3.frame.height, accuracy: 2.0)
+        attachScreenshot(app, name: "Home Categories Grid Portrait")
+
+        // Return to 最新, rotate to landscape, and verify multi-column alignment without distortion.
+        tapModeChip(app, chipID: "homeModeChip.latest")
+        assertSectionTitle(app, expectedText: "最新")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(waitForLandscapeStability(app))
+        assertComicGridRowAligned(
+            app,
+            cardIDs: ["fixture-comic-1", "fixture-comic-2", "fixture-comic-3"],
+            modeName: "最新 Landscape"
+        )
+        attachScreenshot(app, name: "Home Latest Grid Landscape")
+    }
+
+    @MainActor
+    private func element(_ app: XCUIApplication, id: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+
+    @MainActor
+    private func waitForLandscapeStability(_ app: XCUIApplication) -> Bool {
+        let deadline = Date().addingTimeInterval(3.0)
+        while Date() < deadline {
+            if app.frame.width > app.frame.height {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+                return true
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        }
+        return app.frame.width > app.frame.height
+    }
+
+    @MainActor
+    private func assertRecommendedPageFitsFullScreenWithoutBleedOrOverlap(
+        app: XCUIApplication,
+        activeComicID: String,
+        neighborComicIDs: [String],
+        label: String
+    ) {
+        let screen = app.frame
+        let feedScroll = element(app, id: "recommendedFeedScroll")
+        XCTAssertTrue(feedScroll.waitForExistence(timeout: 4), "\(label): feed scroll missing")
+        let scrollFrame = feedScroll.frame
+        XCTAssertEqual(scrollFrame.minX, screen.minX, accuracy: 2.5, "\(label): feed scroll minX gap")
+        XCTAssertEqual(scrollFrame.minY, screen.minY, accuracy: 2.5, "\(label): feed scroll minY gap")
+        XCTAssertEqual(scrollFrame.width, screen.width, accuracy: 2.5, "\(label): feed scroll width not full screen")
+        XCTAssertEqual(scrollFrame.height, screen.height, accuracy: 2.5, "\(label): feed scroll height not full screen")
+
+        let activePage = element(app, id: "feedPage.\(activeComicID)")
+        XCTAssertTrue(activePage.waitForExistence(timeout: 4), "\(label): active page missing")
+        let pageFrame = activePage.frame
+        XCTAssertLessThanOrEqual(pageFrame.minX, screen.minX + 2.5, "\(label): page leading edge inset")
+        XCTAssertGreaterThanOrEqual(pageFrame.maxX, screen.maxX - 2.5, "\(label): page trailing edge inset")
+        XCTAssertLessThanOrEqual(pageFrame.minY, screen.minY + 2.5, "\(label): page top gap")
+        XCTAssertGreaterThanOrEqual(pageFrame.maxY, screen.maxY - 2.5, "\(label): page bottom gap")
+
+        let previewMedia = element(app, id: "feedPreviewMedia")
+        XCTAssertTrue(previewMedia.waitForExistence(timeout: 4), "\(label): preview media missing")
+        let previewFrame = previewMedia.frame
+        XCTAssertLessThanOrEqual(previewFrame.minX, screen.minX + 2.5, "\(label): preview leading edge inset")
+        XCTAssertGreaterThanOrEqual(previewFrame.maxX, screen.maxX - 2.5, "\(label): preview trailing edge inset")
+        XCTAssertLessThanOrEqual(previewFrame.minY, screen.minY + 2.5, "\(label): preview top gap")
+        XCTAssertGreaterThanOrEqual(previewFrame.maxY, screen.maxY - 2.5, "\(label): preview bottom gap")
+
+        for neighborID in neighborComicIDs {
+            let neighbor = element(app, id: "feedPage.\(neighborID)")
+            if neighbor.exists && neighbor.frame.height > 1 {
+                let intersectsScreen = neighbor.frame.maxY > screen.minY + 2 && neighbor.frame.minY < screen.maxY - 2
+                XCTAssertFalse(
+                    intersectsScreen,
+                    "\(label): neighbor \(neighborID) bled into screen (\(neighbor.frame) vs \(screen))"
+                )
+            }
+        }
+
+        let header = element(app, id: "homeHeaderBlock")
+        let modeSelector = element(app, id: "homeModeSelector")
+        let counterBadge = element(app, id: "feedPreviewCounterBadge")
+        let bottomChrome = element(app, id: "feedBottomChrome")
+        XCTAssertTrue(header.waitForExistence(timeout: 3))
+        XCTAssertTrue(modeSelector.waitForExistence(timeout: 3))
+        XCTAssertTrue(counterBadge.waitForExistence(timeout: 3))
+        XCTAssertTrue(bottomChrome.waitForExistence(timeout: 3))
+
+        XCTAssertGreaterThanOrEqual(
+            counterBadge.frame.minY,
+            modeSelector.frame.maxY + 2,
+            "\(label): preview counter badge overlaps mode selector"
+        )
+        XCTAssertGreaterThan(
+            bottomChrome.frame.minY,
+            header.frame.maxY + 4,
+            "\(label): bottom chrome overlaps top header"
+        )
+    }
+
+    @MainActor
+    private func tapModeChip(_ app: XCUIApplication, chipID: String) {
+        let chip = app.buttons.matching(identifier: chipID).firstMatch
+        XCTAssertTrue(chip.waitForExistence(timeout: 4), "Missing chip \(chipID)")
+        let modeSelector = element(app, id: "homeModeSelector")
+        if modeSelector.waitForExistence(timeout: 2) {
+            if chip.frame.maxX > app.frame.maxX - 4 {
+                modeSelector.swipeLeft()
+            } else if chip.frame.minX < app.frame.minX + 4 {
+                modeSelector.swipeRight()
+            }
+        }
+        let label = chip.staticTexts.firstMatch
+        if label.exists && label.isHittable {
+            label.tap()
+        } else {
+            chip.tap()
+        }
+    }
+
+    @MainActor
+    private func assertSectionTitle(_ app: XCUIApplication, expectedText: String) {
+        let title = element(app, id: "homeGridSectionTitle")
+        XCTAssertTrue(title.waitForExistence(timeout: 4))
+        let predicate = NSPredicate(format: "label == %@", expectedText)
+        let exp = XCTNSPredicateExpectation(predicate: predicate, object: title)
+        XCTAssertEqual(XCTWaiter().wait(for: [exp], timeout: 3), .completed, "Expected section title \(expectedText)")
+    }
+
+    @MainActor
+    private func assertHeaderAligned(_ app: XCUIApplication, baseline: CGRect, modeName: String) {
+        let header = element(app, id: "homeHeaderBlock")
+        XCTAssertTrue(header.waitForExistence(timeout: 3))
+        XCTAssertEqual(header.frame.minY, baseline.minY, accuracy: 2.5, "\(modeName): header minY drifted")
+        XCTAssertEqual(header.frame.width, baseline.width, accuracy: 2.5, "\(modeName): header width drifted")
+    }
+
+    @MainActor
+    private func assertComicGridRowAligned(
+        _ app: XCUIApplication,
+        cardIDs: [String],
+        modeName: String
+    ) {
+        let cards = cardIDs.map { element(app, id: "comicGridCard.\($0)") }
+        for (idx, card) in cards.enumerated() {
+            XCTAssertTrue(card.waitForExistence(timeout: 4), "\(modeName): missing card \(cardIDs[idx])")
+        }
+        let first = cards[0].frame
+        let rowCards = cards.filter { abs($0.frame.minY - first.minY) <= 2.0 }
+        XCTAssertGreaterThanOrEqual(rowCards.count, 2, "\(modeName): expected at least 2 aligned cards on row 0")
+        for (idx, card) in rowCards.dropFirst().enumerated() {
+            let frame = card.frame
+            XCTAssertEqual(frame.minY, first.minY, accuracy: 2.0, "\(modeName): row minY mismatch at index \(idx + 1)")
+            XCTAssertEqual(frame.height, first.height, accuracy: 2.0, "\(modeName): card height mismatch at index \(idx + 1)")
+            XCTAssertEqual(frame.width, first.width, accuracy: 2.0, "\(modeName): card width mismatch at index \(idx + 1)")
+        }
+
+        let leadingMargin = first.minX - app.frame.minX
+        XCTAssertGreaterThanOrEqual(leadingMargin, 17.0, "\(modeName): leading grid margin smaller than 18pt")
+        if rowCards.count == 2 {
+            let trailingMargin = app.frame.maxX - rowCards[1].frame.maxX
+            XCTAssertEqual(leadingMargin, trailingMargin, accuracy: 2.5, "\(modeName): grid horizontal margins asymmetric")
+        }
+
+        for id in cardIDs {
+            let cover = element(app, id: "comicCardCover.\(id)")
+            XCTAssertTrue(cover.waitForExistence(timeout: 3), "\(modeName): missing cover \(id)")
+            let ratio = cover.frame.width / max(cover.frame.height, 1)
+            XCTAssertEqual(ratio, 0.75, accuracy: 0.04, "\(modeName): cover \(id) distorted from 3:4 aspect")
+        }
+    }
+
     private func attachScreenshot(_ app: XCUIApplication, name: String) {
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = name

@@ -9,21 +9,46 @@ extension Color {
 import CoreGraphics
 
 // MARK: - Comic Cover Image
-/// Displays a comic cover using the shared async image pipeline.
+/// Displays a comic cover using the shared async image pipeline without distortion.
 struct ComicCoverImage: View {
     let url: String?
     var contentMode: ContentMode = .fill
-    
+    var maximumPixelDimension: Int = 1_024
+
     var body: some View {
-        Rectangle()
-            .fill(Color.clear)
+        Color.clear
             .overlay {
-                ComicAsyncImage(url: url, maximumPixelDimension: 1_024)
-                    .modifier(ComicImageScaling(contentMode: contentMode))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                ComicAsyncImage(
+                    url: url,
+                    maximumPixelDimension: maximumPixelDimension,
+                    contentMode: contentMode
+                )
             }
             .contentShape(Rectangle())
             .clipped()
+    }
+}
+
+/// Shared legibility scrim for full-bleed comic covers and auto-previews.
+struct FullBleedScrimOverlay: View {
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                stops: [
+                    .init(color: Color.black.opacity(0.62), location: 0.00),
+                    .init(color: Color.black.opacity(0.14), location: 0.18),
+                    .init(color: .clear, location: 0.32),
+                    .init(color: .clear, location: 0.46),
+                    .init(color: Color.black.opacity(0.42), location: 0.74),
+                    .init(color: Color.black.opacity(0.86), location: 1.00)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+
+            Color.black.opacity(0.06)
+        }
+        .allowsHitTesting(false)
     }
 }
 
@@ -36,6 +61,7 @@ struct ComicAsyncImage: View {
     let forceOffline: Bool
     let maximumPixelDimension: Int
     let qualityOverride: AppImageQuality?
+    let contentMode: ContentMode?
     @State private var image: CGImage?
     @State private var isLoading = false
     @State private var didFail = false
@@ -59,7 +85,8 @@ struct ComicAsyncImage: View {
         expectedOfflineImageCount: Int? = nil,
         forceOffline: Bool = false,
         maximumPixelDimension: Int,
-        qualityOverride: AppImageQuality? = nil
+        qualityOverride: AppImageQuality? = nil,
+        contentMode: ContentMode? = nil
     ) {
         self.url = url
         self.offlineComicID = offlineComicID
@@ -68,13 +95,26 @@ struct ComicAsyncImage: View {
         self.forceOffline = forceOffline
         self.maximumPixelDimension = maximumPixelDimension
         self.qualityOverride = qualityOverride
+        self.contentMode = contentMode
     }
     
     var body: some View {
         Group {
             if let image {
-                Image(decorative: image, scale: 1, orientation: .up)
+                let pixelAspect = CGSize(
+                    width: max(image.width, 1),
+                    height: max(image.height, 1)
+                )
+                let baseImage = Image(decorative: image, scale: 1, orientation: .up)
                     .resizable()
+                if let contentMode {
+                    baseImage
+                        .aspectRatio(pixelAspect, contentMode: contentMode)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    baseImage
+                        .aspectRatio(pixelAspect, contentMode: .fit)
+                }
             } else {
                 placeholder
             }
@@ -82,7 +122,7 @@ struct ComicAsyncImage: View {
         .task(id: requestID) {
             image = nil
             didFail = false
-            guard let url else {
+            guard let url, !url.isEmpty else {
                 isLoading = false
                 return
             }
@@ -135,7 +175,7 @@ struct ComicAsyncImage: View {
                     .foregroundStyle(.secondary.opacity(0.7))
             }
         }
-        .animation(.interpolatingSpring(stiffness: 240, damping: 22), value: image != nil)
+        .animation(.easeOut(duration: 0.18), value: image != nil)
         .animation(.easeOut(duration: 0.18), value: isLoading)
     }
     
@@ -148,19 +188,7 @@ struct ComicAsyncImage: View {
                     .foregroundStyle(.secondary.opacity(0.5))
             }
         }
-    }
-}
-
-private struct ComicImageScaling: ViewModifier {
-    let contentMode: ContentMode
-
-    func body(content: Content) -> some View {
-        switch contentMode {
-        case .fill:
-            content.scaledToFill()
-        case .fit:
-            content.scaledToFit()
-        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 

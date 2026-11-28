@@ -42,6 +42,11 @@ struct ShirayukiApp: App {
                 apiKey: "ui-test-api-key"
             )
         }
+        if ProcessInfo.processInfo.arguments.contains("--ui-test-home-layout") {
+            FeedAutoPreviewStore.shared.isEnabled = true
+            AppRankDisplayStore.shared.setDisplay(.tags)
+            AppRankDisplayStore.shared.setMaxTagCount(3)
+        }
         #endif
         let sessions = FileAgentSessionRepository()
         let commands = AgentCommandService(

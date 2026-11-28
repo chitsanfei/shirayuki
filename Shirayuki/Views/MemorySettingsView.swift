@@ -30,7 +30,7 @@ struct MemorySettingsView: View {
             .padding(.top, 10)
             .padding(.bottom, 44)
         }
-        .scrollDismissesKeyboard(.interactively)
+        .almaScrollDismissesKeyboardInteractively()
         .background { AppTabBackground() }
         .navigationTitle(localization.text("memory.title"))
         #if os(iOS)

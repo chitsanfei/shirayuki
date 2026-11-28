@@ -14,12 +14,26 @@ struct HomeCategoriesView: View {
     var onModeSelected: ((HomeDisplayMode) -> Void)? = nil
     var onStepMode: ((Int) -> Void)? = nil
 
-    private let columns = [
-        GridItem(.adaptive(minimum: 108, maximum: 150), spacing: 12)
-    ]
-
     var body: some View {
-        VStack(spacing: 0) {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                Text(localization.text("tab.categories"))
+                    .font(.system(size: 28, weight: .bold, design: .rounded))
+                    .padding(.horizontal, ComicGridLayout.horizontalPadding)
+
+                content
+            }
+            .padding(.top, 8)
+            .padding(.bottom, tabBarReserved + 24)
+        }
+        .scrollIndicators(.hidden)
+        .refreshable {
+            await viewModel.loadCategories()
+        }
+        .homeModeSwipe { direction in
+            onStepMode?(direction)
+        }
+        .almaTopBar {
             HomeHeaderBlock(
                 viewModel: homeViewModel,
                 style: .standard,
@@ -30,25 +44,6 @@ struct HomeCategoriesView: View {
                 onModeSelected: onModeSelected
             )
             .padding(.bottom, 8)
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    Text(localization.text("tab.categories"))
-                        .font(.system(size: 28, weight: .bold, design: .rounded))
-                        .padding(.horizontal, 18)
-
-                    content
-                }
-                .padding(.top, 8)
-                .padding(.bottom, tabBarReserved + 28)
-            }
-            .scrollIndicators(.hidden)
-            .refreshable {
-                await viewModel.loadCategories()
-            }
-            .homeModeSwipe { direction in
-                onStepMode?(direction)
-            }
         }
         .background { AppTabBackground() }
         .task {
@@ -62,14 +57,31 @@ struct HomeCategoriesView: View {
         if let errorMessage = viewModel.errorMessage,
            viewModel.categories.isEmpty,
            !viewModel.isLoading {
-            contentErrorState(message: errorMessage)
+            ComicCollectionStateView(
+                mode: .error(
+                    icon: "wifi.exclamationmark",
+                    message: errorMessage,
+                    reloadTitle: localization.text("common.reload"),
+                    onReload: {
+                        Task { await viewModel.loadCategories() }
+                    }
+                ),
+                minHeight: 240
+            )
         } else if viewModel.categories.isEmpty, viewModel.isLoading {
             ProgressView()
                 .frame(maxWidth: .infinity, minHeight: 240)
         } else if viewModel.categories.isEmpty {
-            contentEmptyState
+            ComicCollectionStateView(
+                mode: .empty(
+                    icon: "square.grid.2x2",
+                    title: localization.text("categories.empty.title"),
+                    subtitle: localization.text("categories.empty.subtitle")
+                ),
+                minHeight: 240
+            )
         } else {
-            LazyVGrid(columns: columns, spacing: 16) {
+            LazyVGrid(columns: ComicGridLayout.categoryColumns, spacing: 16) {
                 ForEach(Array(viewModel.categories.enumerated()), id: \.element.id) { index, category in
                     NavigationLink(
                         destination: ComicsBrowserView(source: .category(category.title))
@@ -80,40 +92,7 @@ struct HomeCategoriesView: View {
                     .lazyGridReveal(index: index)
                 }
             }
-            .padding(.horizontal, 18)
+            .padding(.horizontal, ComicGridLayout.horizontalPadding)
         }
-    }
-
-    private var contentEmptyState: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "square.grid.2x2")
-                .font(.system(size: 44))
-                .foregroundStyle(.secondary.opacity(0.45))
-            Text(localization.text("categories.empty.title"))
-                .font(.system(size: 18, weight: .semibold))
-            Text(localization.text("categories.empty.subtitle"))
-                .font(.system(size: 14))
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, minHeight: 240)
-        .padding(.horizontal, 18)
-    }
-
-    private func contentErrorState(message: String) -> some View {
-        VStack(spacing: 12) {
-            Image(systemName: "wifi.exclamationmark")
-                .font(.system(size: 36, weight: .medium))
-                .foregroundStyle(.orange)
-            Text(message)
-                .font(.system(size: 14))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-            Button(localization.text("common.reload")) {
-                Task { await viewModel.loadCategories() }
-            }
-            .buttonStyle(.borderedProminent)
-        }
-        .frame(maxWidth: .infinity, minHeight: 240)
-        .padding(.horizontal, 18)
     }
 }

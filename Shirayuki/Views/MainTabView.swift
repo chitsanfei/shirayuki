@@ -69,8 +69,8 @@ struct MainTabView: View {
     }
 
     private var usesNativeTabs: Bool {
-        #if os(iOS)
-        if #available(iOS 26.0, *) {
+        #if os(iOS) || os(macOS) || os(visionOS)
+        if #available(iOS 26.0, macOS 26.0, visionOS 26.0, *) {
             return true
         }
         #endif
@@ -124,8 +124,8 @@ struct MainTabView: View {
 
     @ViewBuilder
     private var authenticatedRoot: some View {
-        #if os(iOS)
-        if #available(iOS 26.0, *) {
+        #if os(iOS) || os(macOS) || os(visionOS)
+        if #available(iOS 26.0, macOS 26.0, visionOS 26.0, *) {
             nativeTabView
         } else {
             legacyTabContent
@@ -135,8 +135,8 @@ struct MainTabView: View {
         #endif
     }
 
-    #if os(iOS)
-    @available(iOS 26.0, *)
+    #if os(iOS) || os(macOS) || os(visionOS)
+    @available(iOS 26.0, macOS 26.0, visionOS 26.0, *)
     private var nativeTabView: some View {
         TabView(selection: $selectedTab) {
             Tab(value: AppTab.home) {
@@ -158,7 +158,9 @@ struct MainTabView: View {
             }
         }
         .tabViewStyle(.tabBarOnly)
-        .tabBarMinimizeBehavior(.onScrollDown)
+        #if os(iOS)
+        .tabBarMinimizeBehavior(.never)
+        #endif
         .tint(Color.almaMint)
     }
     #endif

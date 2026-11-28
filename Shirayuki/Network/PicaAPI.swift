@@ -106,6 +106,24 @@ nonisolated struct PicaCategory: Decodable, Identifiable, Sendable {
         case rawId = "id"
         case thumb, title, description, isWeb, active, link
     }
+
+    init(
+        rawId: String? = nil,
+        thumb: ImageDetail = .placeholder,
+        title: String,
+        description: String = "",
+        isWeb: Bool? = nil,
+        active: Bool? = true,
+        link: String? = nil
+    ) {
+        self.rawId = rawId
+        self.thumb = thumb
+        self.title = title
+        self.description = description
+        self.isWeb = isWeb
+        self.active = active
+        self.link = link
+    }
     
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -191,6 +209,34 @@ nonisolated struct ComicSummary: Decodable, Identifiable, Sendable {
         case title, author, thumb, totalViews, totalLikes, totalLikesSnake = "total_likes"
         case likesCount, likesCountSnake = "likes_count", likes
         case pagesCount, epsCount, finished, categories, tags
+    }
+
+    init(
+        id: String,
+        title: String,
+        author: String = "",
+        thumb: ImageDetail = .placeholder,
+        totalViews: Int = 0,
+        totalLikes: Int? = nil,
+        likesCount: Int = 0,
+        pagesCount: Int = 0,
+        epsCount: Int = 0,
+        finished: Bool = false,
+        categories: [String] = [],
+        tags: [String] = []
+    ) {
+        self.id = id
+        self.title = title
+        self.author = author
+        self.thumb = thumb
+        self.totalViews = totalViews
+        self.totalLikes = totalLikes
+        self.likesCount = likesCount
+        self.pagesCount = pagesCount
+        self.epsCount = epsCount
+        self.finished = finished
+        self.categories = categories
+        self.tags = tags
     }
 
     init(from decoder: Decoder) throws {

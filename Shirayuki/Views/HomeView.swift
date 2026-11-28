@@ -1,8 +1,6 @@
 import SwiftUI
 #if canImport(UIKit)
 import UIKit
-#elseif canImport(AppKit)
-import AppKit
 #endif
 
 /// Home container: "推荐" uses the immersive vertical feed, every other mode
@@ -153,11 +151,9 @@ struct HomeView: View {
                 if let session = readerSession {
                     ReaderView(
                         viewModel: session.viewModel,
-                        onClose: closeReader,
-                        safeAreaOverride: readerSafeArea
+                        onClose: closeReader
                     )
                     .id(session.id)
-                    .ignoresSafeArea()
                     .transition(.opacity)
                     .zIndex(1)
                 }
@@ -176,24 +172,6 @@ struct HomeView: View {
             )
             .zIndex(50)
         }
-    }
-
-    private var readerSafeArea: EdgeInsets {
-        #if os(iOS)
-        let insets = UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .flatMap(\.windows)
-            .first(where: \.isKeyWindow)?
-            .safeAreaInsets ?? .zero
-        return EdgeInsets(
-            top: insets.top,
-            leading: insets.left,
-            bottom: insets.bottom,
-            trailing: insets.right
-        )
-        #else
-        return EdgeInsets()
-        #endif
     }
 
     private func beginReader(_ comic: ComicSummary) {

@@ -1,19 +1,24 @@
 import SwiftUI
 
-/// Small compatibility layer around Apple's Liquid Glass APIs. On iOS/macOS 26
-/// and later it forwards to `glassEffect` / `GlassEffectContainer`; older
-/// systems keep the previous material fallback so the app still supports
-/// iOS 17 and macOS 14.
+/// Compatibility layer around Apple's Liquid Glass and OS 26 safe-area APIs.
+/// Uses native `glassEffect`, `GlassEffectContainer`, `safeAreaBar`, and
+/// `scrollEdgeEffectStyle` where supported while keeping iOS 17 / macOS 14 /
+/// visionOS 2 fallbacks.
 nonisolated enum LiquidGlassPlatform {
     static var isSupported: Bool {
-        if #available(iOS 26.0, macOS 26.0, *) {
+        #if os(visionOS)
+        return false
+        #else
+        if #available(iOS 26.0, macOS 26.0, tvOS 26.0, watchOS 26.0, *) {
             return true
         }
         return false
+        #endif
     }
 }
 
-@available(iOS 26.0, macOS 26.0, *)
+#if !os(visionOS)
+@available(iOS 26.0, macOS 26.0, tvOS 26.0, watchOS 26.0, *)
 private func resolvedGlass(tint: Color?, interactive: Bool) -> Glass {
     var glass = Glass.regular
     if let tint {
@@ -24,10 +29,11 @@ private func resolvedGlass(tint: Color?, interactive: Bool) -> Glass {
     }
     return glass
 }
+#endif
 
 extension View {
     /// Applies the system Liquid Glass material in a shape. Falls back to the
-    /// previous ultra-thin material treatment before OS 26.
+    /// ultra-thin material treatment before OS 26 and on visionOS.
     @ViewBuilder
     func almaGlassEffect<S: Shape>(
         in shape: S,
@@ -37,20 +43,93 @@ extension View {
         fallbackTint: Color = Color.white.opacity(0.06),
         fallbackStroke: Color? = Color.white.opacity(0.18)
     ) -> some View {
-        if #available(iOS 26.0, macOS 26.0, *) {
+        #if !os(visionOS)
+        if #available(iOS 26.0, macOS 26.0, tvOS 26.0, watchOS 26.0, *) {
             glassEffect(resolvedGlass(tint: tint, interactive: interactive), in: shape)
         } else {
-            background {
-                shape
-                    .fill(fallbackFill)
-                    .overlay { shape.fill(fallbackTint) }
-            }
-            .overlay {
-                if let fallbackStroke {
-                    shape.stroke(fallbackStroke, lineWidth: 0.8)
-                }
+            fallbackGlassBackground(
+                in: shape,
+                fallbackFill: fallbackFill,
+                fallbackTint: fallbackTint,
+                fallbackStroke: fallbackStroke
+            )
+        }
+        #else
+        fallbackGlassBackground(
+            in: shape,
+            fallbackFill: fallbackFill,
+            fallbackTint: fallbackTint,
+            fallbackStroke: fallbackStroke
+        )
+        #endif
+    }
+
+    private func fallbackGlassBackground<S: Shape>(
+        in shape: S,
+        fallbackFill: AnyShapeStyle,
+        fallbackTint: Color,
+        fallbackStroke: Color?
+    ) -> some View {
+        background {
+            shape
+                .fill(fallbackFill)
+                .overlay { shape.fill(fallbackTint) }
+        }
+        .overlay {
+            if let fallbackStroke {
+                shape.stroke(fallbackStroke, lineWidth: 0.8)
             }
         }
+    }
+
+    /// Pins a persistent header in the top safe-area bar on OS 26+ so scrolled
+    /// content fades softly beneath it; falls back to `safeAreaInset` earlier.
+    @ViewBuilder
+    func almaTopBar<Bar: View>(
+        isTransparent: Bool = false,
+        @ViewBuilder content: () -> Bar
+    ) -> some View {
+        if #available(iOS 26.0, macOS 26.0, tvOS 26.0, watchOS 26.0, visionOS 26.0, *) {
+            #if !os(visionOS)
+            safeAreaBar(edge: .top, spacing: 0, content: content)
+                .scrollEdgeEffectStyle(isTransparent ? nil : .soft, for: .top)
+            #else
+            safeAreaBar(edge: .top, spacing: 0, content: content)
+            #endif
+        } else {
+            safeAreaInset(edge: .top, spacing: 0) {
+                content()
+                    .background {
+                        if !isTransparent {
+                            AppTabBackground().opacity(0.94)
+                        }
+                    }
+            }
+        }
+    }
+
+    /// Suppresses automatic scroll-edge blur on full-bleed paging feeds on OS 26+.
+    @ViewBuilder
+    func almaScrollEdgeEffectHidden() -> some View {
+        #if !os(visionOS)
+        if #available(iOS 26.0, macOS 26.0, tvOS 26.0, watchOS 26.0, *) {
+            scrollEdgeEffectHidden(true, for: .all)
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
+
+    /// Interactive scroll-to-dismiss keyboard on platforms where the modifier exists.
+    @ViewBuilder
+    func almaScrollDismissesKeyboardInteractively() -> some View {
+        #if os(iOS) || os(macOS)
+        scrollDismissesKeyboard(.interactively)
+        #else
+        self
+        #endif
     }
 }
 
@@ -65,12 +144,16 @@ struct LiquidGlassGroup<Content: View>: View {
     }
 
     var body: some View {
-        if #available(iOS 26.0, macOS 26.0, *) {
+        #if !os(visionOS)
+        if #available(iOS 26.0, macOS 26.0, tvOS 26.0, watchOS 26.0, *) {
             GlassEffectContainer(spacing: spacing) {
                 content
             }
         } else {
             content
         }
+        #else
+        content
+        #endif
     }
 }

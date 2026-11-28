@@ -1,13 +1,11 @@
 import SwiftUI
 #if canImport(UIKit)
 import UIKit
-#elseif canImport(AppKit)
-import AppKit
 #endif
 
-/// The immersive "推荐" surface. Each page is one comic; swiping vertically
-/// advances the feed. The first comic is a random pick from a chart, then the
-/// stream continues in "最新" order.
+/// The immersive "推荐" surface. Each page fills the entire viewport via
+/// `containerRelativeFrame` + `.scrollTargetBehavior(.paging)` so adjacent
+/// comics never bleed into view, while the chrome stays inside system safe areas.
 struct HomeRecommendedFeedView: View {
     @ObservedObject var viewModel: HomeViewModel
     @ObservedObject private var localization = AppLocalization.shared
@@ -17,9 +15,7 @@ struct HomeRecommendedFeedView: View {
     @EnvironmentObject private var navigation: AppNavigationCoordinator
     @EnvironmentObject private var blockedWords: UserDefaultsBlockedWordRepository
     @Environment(\.glassTabBarReservedHeight) private var tabBarReserved
-    #if os(iOS)
     @Environment(\.verticalSizeClass) private var verticalSizeClass
-    #endif
 
     let onOpenReader: (ComicSummary) -> Void
     let onOpenDetail: (ComicSummary) -> Void
@@ -51,27 +47,23 @@ struct HomeRecommendedFeedView: View {
     }
 
     private var isCompactHeight: Bool {
-        #if os(iOS)
         verticalSizeClass == .compact
-        #else
-        false
-        #endif
     }
 
     var body: some View {
-        GeometryReader { geometry in
-            ZStack {
-                feedContent(
-                    width: geometry.size.width,
-                    height: geometry.size.height,
-                    previewTopInset: 0
-                )
-
-                chromeOverlay
+        ZStack {
+            if visibleComics.isEmpty {
+                feedStateView
+                    .ignoresSafeArea()
+            } else {
+                pager
             }
-            .frame(width: geometry.size.width, height: geometry.size.height)
+
+            chromeOverlay
         }
         .background { AppTabBackground() }
+        .animation(.easeInOut(duration: 0.25), value: autoPreview.hasImages)
+        .animation(.easeInOut(duration: 0.25), value: autoPreview.currentIndex)
         #if os(iOS)
         .toolbar(.hidden, for: .navigationBar)
         #endif
@@ -130,47 +122,15 @@ struct HomeRecommendedFeedView: View {
         return "\(comicID)|\(autoPreviewSettings.isEnabled)|\(autoPreviewSettings.interval.rawValue)|\(autoPreviewSettings.quality.rawValue)|\(autoPreviewSettings.pageCount)"
     }
 
-    @ViewBuilder
-    private func autoPreviewLayer(topInset: CGFloat) -> some View {
-        if autoPreviewSettings.isEnabled,
-           let activeComic,
-           autoPreview.comicID == activeComic.id {
-            if autoPreview.hasImages,
-               autoPreview.images.indices.contains(autoPreview.currentIndex) {
-                FeedAutoPreviewPage(
-                    image: autoPreview.images[autoPreview.currentIndex],
-                    index: autoPreview.currentIndex,
-                    total: autoPreview.images.count,
-                    imageQuality: autoPreviewSettings.quality,
-                    topInset: topInset
-                )
-                .id("\(activeComic.id)-\(autoPreview.currentIndex)")
-                .transition(.opacity)
-            } else if autoPreview.isLoading {
-                FeedAutoPreviewLoadingBadge()
-                    .padding(.top, topInset + (isCompactHeight ? 82 : 124))
-                    .frame(maxHeight: .infinity, alignment: .top)
-                    .transition(.opacity)
-            }
-        }
-    }
-
     // MARK: - Pager
 
-    private func pager(pageWidth: CGFloat, pageHeight: CGFloat) -> some View {
+    private var pager: some View {
         ScrollView(.vertical, showsIndicators: false) {
             LazyVStack(spacing: 0) {
                 ForEach(visibleComics) { comic in
-                    FeedArtworkView(comic: comic)
-                        .frame(width: pageWidth, height: pageHeight)
+                    feedPage(for: comic)
+                        .containerRelativeFrame([.horizontal, .vertical])
                         .clipped()
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            openReader(comic)
-                        }
-                        .accessibilityAddTraits(.isButton)
-                        .accessibilityLabel(comic.title)
-                        .accessibilityHint(localization.text("feed.read"))
                         .id(comic.id)
                 }
             }
@@ -179,7 +139,11 @@ struct HomeRecommendedFeedView: View {
         .scrollTargetBehavior(.paging)
         .scrollPosition(id: $currentComicID)
         .scrollIndicators(.hidden)
-        .contentMargins(.vertical, 0, for: .scrollContent)
+        .contentMargins(.all, 0, for: .scrollContent)
+        .contentMargins(.all, 0, for: .scrollIndicators)
+        .almaScrollEdgeEffectHidden()
+        .ignoresSafeArea()
+        .accessibilityIdentifier("recommendedFeedScroll")
         .homeModeSwipe { direction in
             onStepMode?(direction)
         }
@@ -188,43 +152,71 @@ struct HomeRecommendedFeedView: View {
         }
     }
 
+    @ViewBuilder
+    private func feedPage(for comic: ComicSummary) -> some View {
+        ZStack {
+            FeedArtworkView(comic: comic)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    openReader(comic)
+                }
+                .accessibilityAddTraits(.isButton)
+                .accessibilityLabel(comic.title)
+                .accessibilityHint(localization.text("feed.read"))
+                .accessibilityIdentifier("feedArtwork.\(comic.id)")
+
+            if autoPreviewSettings.isEnabled,
+               activeComic?.id == comic.id,
+               autoPreview.comicID == comic.id,
+               autoPreview.hasImages,
+               autoPreview.images.indices.contains(autoPreview.currentIndex) {
+                FeedAutoPreviewMediaView(
+                    image: autoPreview.images[autoPreview.currentIndex],
+                    imageQuality: autoPreviewSettings.quality
+                )
+                .id("\(comic.id)-\(autoPreview.currentIndex)")
+                .transition(.opacity)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("feedPage.\(comic.id)")
+    }
+
     // MARK: - Chrome
 
     private var chromeOverlay: some View {
         VStack(spacing: 0) {
-            topChrome(style: visibleComics.isEmpty ? .standard : .immersive)
+            VStack(spacing: isCompactHeight ? 6 : 8) {
+                topChrome(style: visibleComics.isEmpty ? .standard : .immersive)
+                previewStatusBadge
+            }
+            .frame(maxWidth: .infinity)
 
-            Spacer(minLength: 0)
+            Spacer(minLength: 8)
 
             if !visibleComics.isEmpty {
                 bottomChrome
             }
         }
-        .safeAreaPadding(.top)
-        .safeAreaPadding(.bottom)
-        .safeAreaPadding(.horizontal)
     }
 
-    private func feedContent(
-        width: CGFloat,
-        height: CGFloat,
-        previewTopInset: CGFloat
-    ) -> some View {
-        ZStack {
-            if visibleComics.isEmpty {
-                feedStateView
-            } else {
-                pager(pageWidth: width, pageHeight: height)
+    @ViewBuilder
+    private var previewStatusBadge: some View {
+        if autoPreviewSettings.isEnabled,
+           let activeComic,
+           autoPreview.comicID == activeComic.id {
+            if autoPreview.hasImages,
+               autoPreview.images.indices.contains(autoPreview.currentIndex) {
+                FeedAutoPreviewCounterBadge(
+                    index: autoPreview.currentIndex,
+                    total: autoPreview.images.count
+                )
+                .transition(.opacity)
+            } else if autoPreview.isLoading {
+                FeedAutoPreviewLoadingBadge()
+                    .transition(.opacity)
             }
-
-            autoPreviewLayer(topInset: previewTopInset)
-                .frame(width: width, height: height)
-                .clipped()
         }
-        .frame(width: width, height: height)
-        .background { AppTabBackground() }
-        .animation(.easeInOut(duration: 0.25), value: autoPreview.hasImages)
-        .animation(.easeInOut(duration: 0.25), value: autoPreview.currentIndex)
     }
 
     private func topChrome(style: HomeModeSelector.Style) -> some View {
@@ -243,7 +235,7 @@ struct HomeRecommendedFeedView: View {
     private var bottomChrome: some View {
         if let comic = activeComic {
             HStack(alignment: .bottom, spacing: 12) {
-                VStack(alignment: .leading, spacing: isCompactHeight ? 7 : 10) {
+                VStack(alignment: .leading, spacing: isCompactHeight ? 6 : 10) {
                     if !isCompactHeight, !(comic.tags + comic.categories).isEmpty {
                         HStack(spacing: 6) {
                             ForEach(Array((comic.tags + comic.categories).prefix(3)), id: \.self) { tag in
@@ -264,8 +256,8 @@ struct HomeRecommendedFeedView: View {
                     }
 
                     Text(comic.title)
-                        .font(.system(size: isCompactHeight ? 23 : 30, weight: .bold, design: .rounded))
-                        .lineLimit(2)
+                        .font(.system(size: isCompactHeight ? 20 : 30, weight: .bold, design: .rounded))
+                        .lineLimit(isCompactHeight ? 1 : 2)
                         .multilineTextAlignment(.leading)
                         .shadow(color: .black.opacity(0.45), radius: 10, y: 2)
                         .contentShape(Rectangle())
@@ -318,47 +310,70 @@ struct HomeRecommendedFeedView: View {
 
                 Spacer(minLength: 0)
 
-                LiquidGlassGroup(spacing: 12) {
-                    VStack(spacing: isCompactHeight ? 9 : 15) {
-                        railButton(
-                            systemImage: preferences.isFavorited(comic.id) ? "heart.fill" : "heart",
-                            label: preferences.isFavorited(comic.id)
-                                ? localization.text("feed.favorited")
-                                : localization.text("feed.favorite"),
-                            tint: preferences.isFavorited(comic.id) ? Color.pink : Color.white,
-                            isBusy: favoriteBusyIDs.contains(comic.id)
-                        ) {
-                            toggleFavorite(comic)
+                LiquidGlassGroup(spacing: isCompactHeight ? 10 : 12) {
+                    if isCompactHeight {
+                        HStack(spacing: 10) {
+                            favoriteRailButton(for: comic)
+                            commentsRailButton(for: comic)
+                            detailRailButton(for: comic)
                         }
-
-                        railButton(
-                            systemImage: "bubble.left",
-                            label: localization.text("feed.comments")
-                        ) {
-                            interactedComicID = comic.id
-                            commentsComicID = comic.id
-                        }
-
-                        railButton(
-                            systemImage: "text.book.closed",
-                            label: localization.text("feed.detail")
-                        ) {
-                            openDetail(comic)
-                        }
-
-                        railButton(
-                            systemImage: "sparkles",
-                            label: localization.text("feed.ask")
-                        ) {
-                            askAgent(about: comic)
+                    } else {
+                        VStack(spacing: 14) {
+                            favoriteRailButton(for: comic)
+                            commentsRailButton(for: comic)
+                            detailRailButton(for: comic)
+                            askRailButton(for: comic)
                         }
                     }
                 }
             }
             .foregroundStyle(.white)
-            .padding(.horizontal, 18)
-            .padding(.bottom, tabBarReserved + 4)
+            .padding(.horizontal, ComicGridLayout.horizontalPadding)
+            .padding(.bottom, tabBarReserved + 6)
             .shadow(color: .black.opacity(0.35), radius: 12, y: 3)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("feedBottomChrome")
+        }
+    }
+
+    private func favoriteRailButton(for comic: ComicSummary) -> some View {
+        railButton(
+            systemImage: preferences.isFavorited(comic.id) ? "heart.fill" : "heart",
+            label: preferences.isFavorited(comic.id)
+                ? localization.text("feed.favorited")
+                : localization.text("feed.favorite"),
+            tint: preferences.isFavorited(comic.id) ? Color.pink : Color.white,
+            isBusy: favoriteBusyIDs.contains(comic.id)
+        ) {
+            toggleFavorite(comic)
+        }
+    }
+
+    private func commentsRailButton(for comic: ComicSummary) -> some View {
+        railButton(
+            systemImage: "bubble.left",
+            label: localization.text("feed.comments")
+        ) {
+            interactedComicID = comic.id
+            commentsComicID = comic.id
+        }
+    }
+
+    private func detailRailButton(for comic: ComicSummary) -> some View {
+        railButton(
+            systemImage: "text.book.closed",
+            label: localization.text("feed.detail")
+        ) {
+            openDetail(comic)
+        }
+    }
+
+    private func askRailButton(for comic: ComicSummary) -> some View {
+        railButton(
+            systemImage: "sparkles",
+            label: localization.text("feed.ask")
+        ) {
+            askAgent(about: comic)
         }
     }
 
@@ -610,48 +625,23 @@ struct HomeRecommendedFeedView: View {
 // MARK: - Artwork
 
 /// Full-bleed cover with cinematic gradients. The cover always fills its page
-/// so iPhone, iPad, and Mac windows never show letterboxing.
+/// uniformly so iPhone, iPad, Mac, and visionOS windows show zero distortion or letterboxing.
 struct FeedArtworkView: View {
     let comic: ComicSummary
 
     var body: some View {
-        GeometryReader { geometry in
-            ZStack {
-                if comic.thumb.url.isEmpty {
-                    fallbackCover
-                } else {
-                    ComicCoverImage(url: comic.thumb.url)
-                        .frame(width: geometry.size.width, height: geometry.size.height)
-                        .scaleEffect(1.04)
-                        .clipped()
-                }
-
-                LinearGradient(
-                    colors: [
-                        Color.black.opacity(0.62),
-                        Color.black.opacity(0.12),
-                        .clear
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
+        ZStack {
+            if comic.thumb.url.isEmpty {
+                fallbackCover
+            } else {
+                ComicCoverImage(
+                    url: comic.thumb.url,
+                    contentMode: .fill,
+                    maximumPixelDimension: 2_048
                 )
-                .frame(height: 260)
-                .frame(maxHeight: .infinity, alignment: .top)
-
-                LinearGradient(
-                    colors: [
-                        .clear,
-                        Color.black.opacity(0.45),
-                        Color.black.opacity(0.88)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .frame(height: 540)
-                .frame(maxHeight: .infinity, alignment: .bottom)
-
-                Color.black.opacity(0.08)
             }
+
+            FullBleedScrimOverlay()
         }
     }
 

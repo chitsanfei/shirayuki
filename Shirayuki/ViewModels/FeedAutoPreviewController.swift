@@ -39,6 +39,22 @@ final class FeedAutoPreviewController: ObservableObject {
         generation += 1
         let token = generation
 
+        #if DEBUG
+        if HomeUITestFixtures.isEnabled {
+            if HomeUITestFixtures.isPreviewLoadingMode {
+                return
+            }
+            task = Task { @MainActor [weak self] in
+                await HomeUITestFixtures.ensureImagesSeeded()
+                guard let self, !Task.isCancelled, self.generation == token else { return }
+                self.images = HomeUITestFixtures.previewImages
+                self.currentIndex = 0
+                self.isLoading = false
+            }
+            return
+        }
+        #endif
+
         task = Task { @MainActor [weak self] in
             guard let self else { return }
 

@@ -278,6 +278,18 @@ actor ImageLoader {
         try? FileManager.default.removeItem(at: diskURL(for: cacheKey))
     }
 
+    #if DEBUG
+    /// Seeds synthetic encoded image bytes into memory cache for deterministic UI tests.
+    func seedMemoryImages(_ entries: [(url: String, data: Data)]) {
+        for entry in entries {
+            for quality in AppImageQuality.allCases {
+                let cacheKey = "\(quality.rawValue)|\(entry.url)"
+                setCache(key: cacheKey, data: entry.data)
+            }
+        }
+    }
+    #endif
+
     private func diskURL(for cacheKey: String) -> URL {
         let digest = SHA256.hash(data: Data(cacheKey.utf8))
             .map { String(format: "%02x", $0) }

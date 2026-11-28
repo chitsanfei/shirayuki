@@ -1,5 +1,10 @@
 import Foundation
 import Combine
+#if DEBUG
+import CoreGraphics
+import ImageIO
+import UniformTypeIdentifiers
+#endif
 
 /// Loads home discovery, ranking, and category content.
 @MainActor
@@ -49,6 +54,18 @@ final class HomeViewModel: ObservableViewModel {
                 isLoading = false
             }
         }
+        #if DEBUG
+        if HomeUITestFixtures.isEnabled {
+            await HomeUITestFixtures.ensureImagesSeeded()
+            guard loadToken == token else { return }
+            let items = HomeUITestFixtures.comics
+            comics = items
+            currentPage = 1
+            totalPages = 1
+            lastLoadedPageIDs = items.map(\.id)
+            return
+        }
+        #endif
         seedPreferencesIfNeeded()
 
         do {
@@ -308,3 +325,164 @@ enum HomeDisplayMode: String, CaseIterable, Identifiable {
         }
     }
 }
+
+#if DEBUG
+/// Deterministic local comics, categories, preview pages, and synthetic PNGs
+/// used by UI layout verification without network dependencies.
+@MainActor
+enum HomeUITestFixtures {
+    static let portraitURL = "https://fixture.local/static/portrait.png"
+    static let landscapeURL = "https://fixture.local/static/landscape.png"
+    static let squareURL = "https://fixture.local/static/square.png"
+
+    private static var didSeedImages = false
+
+    static var isEnabled: Bool {
+        ProcessInfo.processInfo.arguments.contains("--ui-test-home-layout")
+    }
+
+    static var isPreviewLoadingMode: Bool {
+        ProcessInfo.processInfo.arguments.contains("--ui-test-preview-loading")
+    }
+
+    static let comics: [ComicSummary] = [
+        ComicSummary(
+            id: "fixture-comic-1",
+            title: "短标题",
+            author: "",
+            thumb: ImageDetail(fileServer: "https://fixture.local", path: "portrait.png", originalName: "portrait.png"),
+            totalViews: 56_000,
+            likesCount: 1_200,
+            pagesCount: 24,
+            epsCount: 1,
+            finished: true,
+            categories: [],
+            tags: []
+        ),
+        ComicSummary(
+            id: "fixture-comic-2",
+            title: "这是一个用来验证两行标题与三标签卡片严格等高对齐的长标题测试漫画",
+            author: "测试作者B",
+            thumb: ImageDetail(fileServer: "https://fixture.local", path: "landscape.png", originalName: "landscape.png"),
+            totalViews: 420_000,
+            likesCount: 99_000,
+            pagesCount: 209,
+            epsCount: 12,
+            finished: false,
+            categories: ["同人", "纯爱", "全彩"],
+            tags: ["标签A", "标签B", "标签C"]
+        ),
+        ComicSummary(
+            id: "fixture-comic-3",
+            title: "第三本测试漫画 · 方形封面",
+            author: "测试作者C",
+            thumb: ImageDetail(fileServer: "https://fixture.local", path: "square.png", originalName: "square.png"),
+            totalViews: 19_000,
+            likesCount: 4_500,
+            pagesCount: 64,
+            epsCount: 3,
+            finished: true,
+            categories: ["短篇"],
+            tags: ["奇幻"]
+        ),
+        ComicSummary(
+            id: "fixture-comic-4",
+            title: "第四本测试漫画",
+            author: "作者D",
+            thumb: ImageDetail(fileServer: "https://fixture.local", path: "portrait.png", originalName: "portrait.png"),
+            totalViews: 33_000,
+            likesCount: 8_900,
+            pagesCount: 112,
+            epsCount: 5,
+            finished: false,
+            categories: ["日常"],
+            tags: ["日常", "治愈"]
+        )
+    ]
+
+    static let categories: [PicaCategory] = [
+        PicaCategory(rawId: "cat-1", thumb: ImageDetail(fileServer: "https://fixture.local", path: "portrait.png", originalName: "portrait.png"), title: "短名"),
+        PicaCategory(rawId: "cat-2", thumb: ImageDetail(fileServer: "https://fixture.local", path: "landscape.png", originalName: "landscape.png"), title: "超长分类名称测试一行截断对齐"),
+        PicaCategory(rawId: "cat-3", thumb: ImageDetail(fileServer: "https://fixture.local", path: "square.png", originalName: "square.png"), title: "纯爱"),
+        PicaCategory(rawId: "cat-4", thumb: ImageDetail(fileServer: "https://fixture.local", path: "portrait.png", originalName: "portrait.png"), title: "单行本"),
+        PicaCategory(rawId: "cat-5", thumb: ImageDetail(fileServer: "https://fixture.local", path: "landscape.png", originalName: "landscape.png"), title: "短篇"),
+        PicaCategory(rawId: "cat-6", thumb: ImageDetail(fileServer: "https://fixture.local", path: "square.png", originalName: "square.png"), title: "全彩")
+    ]
+
+    static let previewImages: [ChapterImage] = [
+        ChapterImage(uid: "fixture-preview-1", id: "fixture-preview-1", offlineURL: landscapeURL),
+        ChapterImage(uid: "fixture-preview-2", id: "fixture-preview-2", offlineURL: portraitURL),
+        ChapterImage(uid: "fixture-preview-3", id: "fixture-preview-3", offlineURL: squareURL)
+    ]
+
+    static func ensureImagesSeeded() async {
+        guard !didSeedImages else { return }
+        didSeedImages = true
+        let entries: [(url: String, data: Data)] = [
+            (portraitURL, makeTestPNGData(width: 600, height: 900, topRGB: (45, 160, 125), bottomRGB: (88, 56, 145))),
+            (landscapeURL, makeTestPNGData(width: 1_200, height: 800, topRGB: (64, 118, 210), bottomRGB: (218, 102, 134))),
+            (squareURL, makeTestPNGData(width: 800, height: 800, topRGB: (235, 155, 72), bottomRGB: (52, 86, 118)))
+        ]
+        await ImageLoader.shared.seedMemoryImages(entries)
+    }
+
+    nonisolated static func makeTestPNGData(
+        width: Int,
+        height: Int,
+        topRGB: (UInt8, UInt8, UInt8) = (45, 160, 125),
+        bottomRGB: (UInt8, UInt8, UInt8) = (88, 56, 145)
+    ) -> Data {
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return Data()
+        }
+
+        let colors = [
+            CGColor(
+                colorSpace: colorSpace,
+                components: [CGFloat(topRGB.0) / 255, CGFloat(topRGB.1) / 255, CGFloat(topRGB.2) / 255, 1]
+            )!,
+            CGColor(
+                colorSpace: colorSpace,
+                components: [CGFloat(bottomRGB.0) / 255, CGFloat(bottomRGB.1) / 255, CGFloat(bottomRGB.2) / 255, 1]
+            )!
+        ] as CFArray
+
+        if let gradient = CGGradient(colorsSpace: colorSpace, colors: colors, locations: [0, 1]) {
+            context.drawLinearGradient(
+                gradient,
+                start: CGPoint(x: 0, y: CGFloat(height)),
+                end: CGPoint(x: CGFloat(width), y: 0),
+                options: []
+            )
+        }
+
+        // Draw crisp inner framing bars so cropping or bleed is easy to spot visually.
+        context.setStrokeColor(red: 1, green: 1, blue: 1, alpha: 0.45)
+        context.setLineWidth(8)
+        context.stroke(CGRect(x: 16, y: 16, width: width - 32, height: height - 32))
+
+        guard let cgImage = context.makeImage() else { return Data() }
+        let mutableData = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(
+            mutableData,
+            UTType.png.identifier as CFString,
+            1,
+            nil
+        ) else {
+            return Data()
+        }
+        CGImageDestinationAddImage(destination, cgImage, nil)
+        guard CGImageDestinationFinalize(destination) else { return Data() }
+        return mutableData as Data
+    }
+}
+#endif

@@ -118,4 +118,38 @@ final class MemoryAndFeedTests: XCTestCase {
         XCTAssertEqual(coordinator.consumePendingChatPrompt(), "推荐一部治愈漫画")
         XCTAssertNil(coordinator.consumePendingChatPrompt())
     }
+
+    @MainActor
+    func testGridLayoutDefinesConsistentAdaptiveProportions() {
+        XCTAssertEqual(ComicGridLayout.coverAspectRatio, 0.75, accuracy: 0.0001)
+        XCTAssertEqual(ComicGridLayout.horizontalPadding, 18)
+        XCTAssertEqual(ComicGridLayout.columns.count, 1)
+        XCTAssertEqual(ComicGridLayout.categoryColumns.count, 1)
+    }
+
+    #if DEBUG
+    func testImageLoaderDecodePreservesAspectRatioWithoutDistortion() {
+        let cases: [(width: Int, height: Int, expectedRatio: Double)] = [
+            (600, 900, 600.0 / 900.0),
+            (800, 800, 1.0),
+            (1_200, 800, 1_200.0 / 800.0)
+        ]
+
+        for entry in cases {
+            let data = HomeUITestFixtures.makeTestPNGData(width: entry.width, height: entry.height)
+            XCTAssertFalse(data.isEmpty)
+
+            guard let fullImage = ImageLoader.decodeImage(data, maximumPixelDimension: 1_024),
+                  let thumbImage = ImageLoader.decodeImage(data, maximumPixelDimension: 500) else {
+                XCTFail("Expected PNG test data to decode for \(entry.width)x\(entry.height)")
+                continue
+            }
+
+            let fullRatio = Double(fullImage.width) / Double(fullImage.height)
+            let thumbRatio = Double(thumbImage.width) / Double(thumbImage.height)
+            XCTAssertEqual(fullRatio, entry.expectedRatio, accuracy: 0.02)
+            XCTAssertEqual(thumbRatio, entry.expectedRatio, accuracy: 0.02)
+        }
+    }
+    #endif
 }

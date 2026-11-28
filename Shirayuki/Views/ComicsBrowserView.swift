@@ -150,12 +150,27 @@ struct ComicsBrowserView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 if let errorMessage = viewModel.errorMessage, visibleComics.isEmpty, !viewModel.isLoading {
-                    contentErrorState(message: errorMessage)
+                    ComicCollectionStateView(
+                        mode: .error(
+                            icon: "exclamationmark.triangle",
+                            message: errorMessage,
+                            reloadTitle: localization.text("common.reload"),
+                            onReload: {
+                                Task { await viewModel.load(reset: true) }
+                            }
+                        )
+                    )
                 } else if viewModel.comics.isEmpty, viewModel.isLoading {
                     ComicSelectionGridSkeleton()
                 } else if visibleComics.isEmpty {
-                    contentEmptyState(
-                        hiddenByFilter: viewModel.resultsHiddenAtTerminal(for: blockedWords.currentSnapshot)
+                    let hiddenByFilter = viewModel.resultsHiddenAtTerminal(for: blockedWords.currentSnapshot)
+                    ComicCollectionStateView(
+                        mode: .empty(
+                            icon: source == .favorites ? "heart.slash" : "book.closed",
+                            title: hiddenByFilter ? localization.text("contentFilter.resultsHidden") : source.emptyTitle,
+                            subtitle: hiddenByFilter ? nil : source.emptySubtitle
+                        ),
+                        minHeight: 240
                     )
                 } else {
                     ComicSelectionGrid(visibleComics, id: \.id) { comic in
@@ -175,9 +190,9 @@ struct ComicsBrowserView: View {
                         .onAppear { Task { await viewModel.loadNextPage() } }
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, ComicGridLayout.horizontalPadding)
             .padding(.top, 16)
-            .padding(.bottom, 120)
+            .padding(.bottom, 28)
         }
         .navigationTitle(source.title)
         #if os(iOS)
@@ -234,39 +249,5 @@ struct ComicsBrowserView: View {
 
     private var visibleComics: [ComicSummary] {
         viewModel.visibleComics(for: blockedWords.currentSnapshot)
-    }
-
-    private func contentEmptyState(hiddenByFilter: Bool) -> some View {
-        VStack(spacing: 10) {
-            Image(systemName: source == .favorites ? "heart.slash" : "book.closed")
-                .font(.system(size: 44, weight: .regular))
-                .foregroundStyle(.secondary.opacity(0.45))
-            Text(hiddenByFilter ? localization.text("contentFilter.resultsHidden") : source.emptyTitle)
-                .font(.system(size: 18, weight: .semibold))
-            if !hiddenByFilter {
-                Text(source.emptySubtitle)
-                    .font(.system(size: 14))
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-            }
-        }
-        .frame(maxWidth: .infinity, minHeight: 240)
-    }
-
-    private func contentErrorState(message: String) -> some View {
-        VStack(spacing: 12) {
-            Image(systemName: "exclamationmark.triangle")
-                .font(.system(size: 36, weight: .medium))
-                .foregroundStyle(.orange)
-            Text(message)
-                .font(.system(size: 14))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-            Button(localization.text("common.reload")) {
-                Task { await viewModel.load(reset: true) }
-            }
-            .buttonStyle(.borderedProminent)
-        }
-        .frame(maxWidth: .infinity, minHeight: 220)
     }
 }

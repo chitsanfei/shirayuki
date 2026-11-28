@@ -19,7 +19,19 @@ struct HomeLegacyGridView: View {
     var onStepMode: ((Int) -> Void)? = nil
 
     var body: some View {
-        VStack(spacing: 0) {
+        ScrollView {
+            comicsSection
+                .padding(.top, 8)
+                .padding(.bottom, tabBarReserved + 24)
+        }
+        .scrollIndicators(.hidden)
+        .refreshable {
+            await viewModel.refresh()
+        }
+        .homeModeSwipe { direction in
+            onStepMode?(direction)
+        }
+        .almaTopBar {
             HomeHeaderBlock(
                 viewModel: viewModel,
                 style: .standard,
@@ -30,19 +42,6 @@ struct HomeLegacyGridView: View {
                 onModeSelected: onModeSelected
             )
             .padding(.bottom, 8)
-
-            ScrollView {
-                comicsSection
-                    .padding(.top, 8)
-                    .padding(.bottom, tabBarReserved + 28)
-            }
-            .scrollIndicators(.hidden)
-            .refreshable {
-                await viewModel.refresh()
-            }
-            .homeModeSwipe { direction in
-                onStepMode?(direction)
-            }
         }
         .background { AppTabBackground() }
         .agentSurfaceHost(context: .tab(AppTab.home.rawValue))
@@ -55,20 +54,37 @@ struct HomeLegacyGridView: View {
             HStack {
                 Text(viewModel.navigationTitle)
                     .font(.system(size: 28, weight: .bold, design: .rounded))
+                    .accessibilityIdentifier("homeGridSectionTitle")
                 Spacer()
                 if viewModel.isLoading, !visibleComics.isEmpty {
                     ProgressView()
                 }
             }
-            .padding(.horizontal, 18)
+            .padding(.horizontal, ComicGridLayout.horizontalPadding)
 
             if let errorMessage = viewModel.errorMessage, visibleComics.isEmpty, !viewModel.isLoading {
-                contentErrorState(message: errorMessage)
+                ComicCollectionStateView(
+                    mode: .error(
+                        icon: "exclamationmark.triangle",
+                        message: errorMessage,
+                        reloadTitle: localization.text("common.reload"),
+                        onReload: {
+                            Task { await viewModel.loadComics(reset: true) }
+                        }
+                    )
+                )
             } else if viewModel.comics.isEmpty, viewModel.isLoading {
                 ComicSelectionGridSkeleton()
-                    .padding(.horizontal, 18)
+                    .padding(.horizontal, ComicGridLayout.horizontalPadding)
             } else if visibleComics.isEmpty {
-                emptyState(hiddenByFilter: viewModel.resultsHiddenAtTerminal(for: snapshot))
+                let hiddenByFilter = viewModel.resultsHiddenAtTerminal(for: snapshot)
+                ComicCollectionStateView(
+                    mode: .empty(
+                        icon: "book.closed",
+                        title: localization.text(hiddenByFilter ? "contentFilter.resultsHidden" : "home.empty.title"),
+                        subtitle: hiddenByFilter ? nil : localization.text("home.empty.subtitle")
+                    )
+                )
             } else {
                 ComicSelectionGrid(visibleComics, id: \.id) { comic in
                     Group {
@@ -91,7 +107,7 @@ struct HomeLegacyGridView: View {
                         Task { await viewModel.loadNextPage() }
                     }
                 }
-                .padding(.horizontal, 18)
+                .padding(.horizontal, ComicGridLayout.horizontalPadding)
             }
 
             if viewModel.shouldLoadFilteredPage(for: snapshot) {
@@ -100,42 +116,5 @@ struct HomeLegacyGridView: View {
                     .onAppear { Task { await viewModel.loadNextPage() } }
             }
         }
-    }
-
-    private func emptyState(hiddenByFilter: Bool) -> some View {
-        VStack(spacing: 10) {
-            Image(systemName: "book.closed")
-                .font(.system(size: 44, weight: .regular))
-                .foregroundStyle(.secondary.opacity(0.45))
-            Text(localization.text(hiddenByFilter ? "contentFilter.resultsHidden" : "home.empty.title"))
-                .font(.system(size: 18, weight: .semibold))
-            if !hiddenByFilter {
-                Text(localization.text("home.empty.subtitle"))
-                    .font(.system(size: 14))
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .frame(maxWidth: .infinity, minHeight: 220)
-        .padding(.horizontal, 18)
-    }
-
-    private func contentErrorState(message: String) -> some View {
-        VStack(spacing: 12) {
-            Image(systemName: "exclamationmark.triangle")
-                .font(.system(size: 36, weight: .medium))
-                .foregroundStyle(.orange)
-            Text(message)
-                .font(.system(size: 14))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-            Button(localization.text("common.reload")) {
-                Task {
-                    await viewModel.loadComics(reset: true)
-                }
-            }
-            .buttonStyle(.borderedProminent)
-        }
-        .frame(maxWidth: .infinity, minHeight: 220)
-        .padding(.horizontal, 18)
     }
 }

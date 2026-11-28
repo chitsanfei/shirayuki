@@ -13,6 +13,14 @@ final class CategoriesViewModel: ObservableViewModel {
         errorMessage = nil
         defer { isLoading = false }
 
+        #if DEBUG
+        if HomeUITestFixtures.isEnabled {
+            await HomeUITestFixtures.ensureImagesSeeded()
+            categories = HomeUITestFixtures.categories
+            return
+        }
+        #endif
+
         do {
             categories = try await PicaAPIService.shared.fetchCategories()
         } catch {

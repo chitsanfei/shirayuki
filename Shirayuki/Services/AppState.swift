@@ -25,6 +25,15 @@ final class AppState: ObservableObject {
     }
     
     private init() {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--ui-test-home-layout") {
+            self.token = "ui-test-token"
+            self.isLoggedIn = true
+            self.isRestoringSession = false
+            self.startupState = .readyAuthenticated
+            return
+        }
+        #endif
         // Authentication tokens live only in Keychain. UserDefaults is read
         // once to migrate installations created by older app versions.
         let keychainToken = KeychainTokenStore.readToken()

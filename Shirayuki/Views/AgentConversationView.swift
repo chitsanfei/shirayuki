@@ -69,6 +69,7 @@ struct AgentConversationView: View {
     @EnvironmentObject private var uiState: AgentUIState
     @EnvironmentObject private var navigation: AppNavigationCoordinator
     @ObservedObject private var localization = AppLocalization.shared
+    @Environment(\.glassTabBarReservedHeight) private var tabBarReserved
     @State private var showsHistory = false
 
     init(
@@ -107,50 +108,43 @@ struct AgentConversationView: View {
     }
 
     private var overlayBody: some View {
-        GeometryReader { geometry in
-            let topInset = max(geometry.safeAreaInsets.top, 10)
-            let bottomInset = max(geometry.safeAreaInsets.bottom, 8)
-            let panelWidth = min(max(geometry.size.width - 20, 320), 680)
-            let panelHeight = max(
-                min(geometry.size.height - topInset - bottomInset, 760),
-                360
-            )
-            VStack(spacing: 0) {
-                header
-                Divider()
-                messages
-                if let suspension = runtime.pendingConfirmation {
-                    confirmation(suspension)
-                }
-                composer
+        VStack(spacing: 0) {
+            header
+            Divider()
+            messages
+            if let suspension = runtime.pendingConfirmation {
+                confirmation(suspension)
             }
-            .frame(width: panelWidth, height: panelHeight)
-            .background(.regularMaterial)
-            .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 26, style: .continuous)
-                    .stroke(Color.primary.opacity(0.08), lineWidth: 1)
-            }
-            .shadow(color: .black.opacity(0.20), radius: 30, x: 0, y: 12)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-            .padding(.horizontal, 10)
-            .padding(.top, topInset)
-            .padding(.bottom, bottomInset)
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("agentConversationPanel")
+            composer
         }
+        .frame(maxWidth: 680, maxHeight: 760)
+        .background(.regularMaterial)
+        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 26, style: .continuous)
+                .stroke(Color.primary.opacity(0.08), lineWidth: 1)
+        }
+        .shadow(color: .black.opacity(0.20), radius: 30, x: 0, y: 12)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("agentConversationPanel")
     }
 
     private var tabBody: some View {
         ZStack {
             AppTabBackground()
             VStack(spacing: 0) {
-                header
                 messages
                 if let suspension = runtime.pendingConfirmation {
                     confirmation(suspension)
                 }
                 composer
+            }
+            .almaTopBar {
+                tabHeader
+                    .padding(.bottom, 6)
             }
         }
         .accessibilityElement(children: .contain)
@@ -190,7 +184,7 @@ struct AgentConversationView: View {
                 }
             }
         }
-        .padding(.horizontal, 18)
+        .padding(.horizontal, ComicGridLayout.horizontalPadding)
     }
 
     private var overlayHeader: some View {
@@ -291,7 +285,7 @@ struct AgentConversationView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 20)
             }
-            .scrollDismissesKeyboard(.interactively)
+            .almaScrollDismissesKeyboardInteractively()
             .onChange(of: runtime.activeSession?.messages.count ?? 0) { _, count in
                 guard count > 0 else { return }
                 withAnimation(.easeOut(duration: 0.18)) {
@@ -717,7 +711,7 @@ struct AgentConversationView: View {
             }
             .padding(.horizontal, presentation == .tab ? 16 : 12)
             .padding(.top, presentation == .tab ? 8 : 12)
-            .padding(.bottom, presentation == .tab ? 8 : 12)
+            .padding(.bottom, presentation == .tab ? tabBarReserved + 8 : 12)
         }
         .background(presentation == .tab ? Color.clear : Color.secondary.opacity(0.04))
     }
