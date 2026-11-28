@@ -26,10 +26,12 @@ struct FeedAutoPreviewPage: View {
 
             ComicAsyncImage(
                 url: image.url,
-                maximumPixelDimension: imageQuality.previewMaximumPixelDimension
+                maximumPixelDimension: imageQuality.previewMaximumPixelDimension,
+                qualityOverride: imageQuality
             )
-            .aspectRatio(contentMode: .fit)
+            .aspectRatio(contentMode: .fill)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
             .ignoresSafeArea()
 
             LinearGradient(

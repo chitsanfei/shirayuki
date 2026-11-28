@@ -19,8 +19,14 @@ final class FeedAutoPreviewController: ObservableObject {
 
     var hasImages: Bool { !images.isEmpty }
 
-    func start(comicID: String, interval: FeedAutoPreviewInterval, quality: AppImageQuality) {
-        let key = "\(comicID)|\(interval.rawValue)|\(quality.rawValue)"
+    func start(
+        comicID: String,
+        interval: FeedAutoPreviewInterval,
+        quality: AppImageQuality,
+        pageCount: Int
+    ) {
+        let count = min(max(pageCount, 1), FeedAutoPreviewStore.maximumPageCount)
+        let key = "\(comicID)|\(interval.rawValue)|\(quality.rawValue)|\(count)"
         guard activeKey != key else { return }
         activeKey = key
         stop(keepKey: true)
@@ -56,11 +62,18 @@ final class FeedAutoPreviewController: ObservableObject {
                 )
                 guard !Task.isCancelled, generation == token else { return }
 
-                let previewImages = Array(
-                    allImages
-                        .filter { !$0.url.isEmpty }
-                        .prefix(FeedAutoPreviewStore.pageCount)
-                )
+                let eligible = allImages.filter { !$0.url.isEmpty }
+                let previewImages: [ChapterImage]
+                if eligible.count <= count {
+                    previewImages = eligible
+                } else {
+                    var indices = Array(eligible.indices)
+                    indices.shuffle()
+                    previewImages = indices
+                        .prefix(count)
+                        .sorted()
+                        .map { eligible[$0] }
+                }
                 guard !previewImages.isEmpty else {
                     finishWithoutPreview(token: token)
                     return

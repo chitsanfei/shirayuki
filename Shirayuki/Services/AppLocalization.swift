@@ -550,6 +550,30 @@ nonisolated private enum AppLocalizationCatalog {
             .english: "Configure a model and API key before automatic summaries can run.",
             .japanese: "モデルと API キーを設定すると自動サマリーが動きます。"
         ],
+        "settings.recommendations": [
+            .simplifiedChinese: "推荐与记忆",
+            .traditionalChinese: "推薦與記憶",
+            .english: "Recommendations & Memory",
+            .japanese: "レコメンドと記憶"
+        ],
+        "settings.feedPreview.subtitle": [
+            .simplifiedChinese: "自动预览、张数、间隔与画质",
+            .traditionalChinese: "自動預覽、張數、間隔與畫質",
+            .english: "Auto preview, page count, interval, and quality.",
+            .japanese: "自動プレビュー、枚数、間隔、画質"
+        ],
+        "settings.feedPreview.pageCount": [
+            .simplifiedChinese: "加载张数",
+            .traditionalChinese: "載入張數",
+            .english: "Page Count",
+            .japanese: "読み込み枚数"
+        ],
+        "settings.feedPreview.pages": [
+            .simplifiedChinese: "%d 张",
+            .traditionalChinese: "%d 張",
+            .english: "%d pages",
+            .japanese: "%d 枚"
+        ],
         "settings.feedPreview": [
             .simplifiedChinese: "首页推荐",
             .traditionalChinese: "首頁推薦",

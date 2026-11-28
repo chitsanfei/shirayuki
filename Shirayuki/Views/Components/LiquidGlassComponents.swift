@@ -28,12 +28,17 @@ struct ComicAsyncImage: View {
     let expectedOfflineImageCount: Int?
     let forceOffline: Bool
     let maximumPixelDimension: Int
+    let qualityOverride: AppImageQuality?
     @State private var image: CGImage?
     @State private var isLoading = false
     @State private var didFail = false
 
+    private var effectiveQuality: AppImageQuality {
+        qualityOverride ?? AppImageQuality.stored
+    }
+
     private var sourceKey: String {
-        "\(url ?? "empty")|\(AppImageQuality.stored.rawValue)|\(offlineComicID ?? "")|\(offlineChapterID ?? "")|\(expectedOfflineImageCount ?? 0)|\(forceOffline)"
+        "\(url ?? "empty")|\(effectiveQuality.rawValue)|\(offlineComicID ?? "")|\(offlineChapterID ?? "")|\(expectedOfflineImageCount ?? 0)|\(forceOffline)"
     }
 
     private var requestID: String {
@@ -46,7 +51,8 @@ struct ComicAsyncImage: View {
         offlineChapterID: String? = nil,
         expectedOfflineImageCount: Int? = nil,
         forceOffline: Bool = false,
-        maximumPixelDimension: Int
+        maximumPixelDimension: Int,
+        qualityOverride: AppImageQuality? = nil
     ) {
         self.url = url
         self.offlineComicID = offlineComicID
@@ -54,6 +60,7 @@ struct ComicAsyncImage: View {
         self.expectedOfflineImageCount = expectedOfflineImageCount
         self.forceOffline = forceOffline
         self.maximumPixelDimension = maximumPixelDimension
+        self.qualityOverride = qualityOverride
     }
     
     var body: some View {
@@ -73,7 +80,7 @@ struct ComicAsyncImage: View {
                 return
             }
             isLoading = true
-            let quality = AppImageQuality.stored
+            let quality = effectiveQuality
             do {
                 let decodedImage: CGImage?
                 if (forceOffline || !AppReaderSettingsStore.shared.ignoresOfflineContent),

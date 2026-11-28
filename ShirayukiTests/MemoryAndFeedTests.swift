@@ -50,10 +50,10 @@ final class MemoryAndFeedTests: XCTestCase {
 
     @MainActor
     func testAutoPreviewUsesFivePagesAndExpectedIntervals() {
-        XCTAssertEqual(FeedAutoPreviewStore.pageCount, 5)
+        XCTAssertEqual(FeedAutoPreviewStore.maximumPageCount, 5)
         XCTAssertEqual(
             FeedAutoPreviewInterval.allCases.map(\.seconds),
-            [3, 5, 8]
+            [2, 3, 5, 8]
         )
     }
 

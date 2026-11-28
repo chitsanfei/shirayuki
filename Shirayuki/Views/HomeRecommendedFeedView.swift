@@ -13,7 +13,6 @@ struct HomeRecommendedFeedView: View {
     @ObservedObject private var localization = AppLocalization.shared
     @ObservedObject private var preferences = FeedPreferenceStore.shared
     @ObservedObject private var autoPreviewSettings = FeedAutoPreviewStore.shared
-    @ObservedObject private var imageQualityStore = AppImageQualityStore.shared
     @StateObject private var autoPreview = FeedAutoPreviewController()
     @EnvironmentObject private var navigation: AppNavigationCoordinator
     @EnvironmentObject private var blockedWords: UserDefaultsBlockedWordRepository
@@ -133,7 +132,8 @@ struct HomeRecommendedFeedView: View {
             autoPreview.start(
                 comicID: comic.id,
                 interval: autoPreviewSettings.interval,
-                quality: imageQualityStore.imageQuality
+                quality: autoPreviewSettings.quality,
+                pageCount: autoPreviewSettings.pageCount
             )
         }
         .onDisappear {
@@ -143,7 +143,7 @@ struct HomeRecommendedFeedView: View {
 
     private var previewTaskKey: String {
         let comicID = activeComic?.id ?? "none"
-        return "\(comicID)|\(autoPreviewSettings.isEnabled)|\(autoPreviewSettings.interval.rawValue)|\(imageQualityStore.imageQuality.rawValue)"
+        return "\(comicID)|\(autoPreviewSettings.isEnabled)|\(autoPreviewSettings.interval.rawValue)|\(autoPreviewSettings.quality.rawValue)|\(autoPreviewSettings.pageCount)"
     }
 
     @ViewBuilder
@@ -157,7 +157,7 @@ struct HomeRecommendedFeedView: View {
                     image: autoPreview.images[autoPreview.currentIndex],
                     index: autoPreview.currentIndex,
                     total: autoPreview.images.count,
-                    imageQuality: imageQualityStore.imageQuality
+                    imageQuality: autoPreviewSettings.quality
                 )
                 .id("\(activeComic.id)-\(autoPreview.currentIndex)")
                 .transition(.opacity)

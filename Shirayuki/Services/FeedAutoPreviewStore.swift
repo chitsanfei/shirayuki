@@ -3,6 +3,7 @@ import Combine
 
 /// Supported automatic preview intervals on the recommended feed.
 nonisolated enum FeedAutoPreviewInterval: Double, CaseIterable, Identifiable, Sendable {
+    case twoSeconds = 2
     case threeSeconds = 3
     case fiveSeconds = 5
     case eightSeconds = 8
@@ -12,14 +13,16 @@ nonisolated enum FeedAutoPreviewInterval: Double, CaseIterable, Identifiable, Se
 }
 
 /// Settings for the recommended-feed auto preview. When enabled, the feed
-/// loads the first five pages of the active comic in order and cycles them.
+/// samples pages from the active comic's first chapter and cycles them.
 @MainActor
 final class FeedAutoPreviewStore: ObservableObject {
     static let shared = FeedAutoPreviewStore()
-    static let pageCount = 5
+    static let maximumPageCount = 5
 
     private static let enabledKey = "feed.autoPreview.enabled.v1"
     private static let intervalKey = "feed.autoPreview.interval.v1"
+    private static let qualityKey = "feed.autoPreview.quality.v1"
+    private static let pageCountKey = "feed.autoPreview.pageCount.v1"
 
     @Published var isEnabled: Bool {
         didSet {
@@ -35,13 +38,45 @@ final class FeedAutoPreviewStore: ObservableObject {
         }
     }
 
+    /// Preview pages keep their own quality so browsing the feed does not
+    /// change the reader/download quality.
+    @Published var quality: AppImageQuality {
+        didSet {
+            guard quality != oldValue else { return }
+            UserDefaults.standard.set(quality.rawValue, forKey: Self.qualityKey)
+        }
+    }
+
+    @Published var pageCount: Int {
+        didSet {
+            let clamped = min(max(pageCount, 1), Self.maximumPageCount)
+            if clamped != pageCount {
+                pageCount = clamped
+                return
+            }
+            guard pageCount != oldValue else { return }
+            UserDefaults.standard.set(pageCount, forKey: Self.pageCountKey)
+        }
+    }
+
     private init(defaults: UserDefaults = .standard) {
         self.isEnabled = defaults.bool(forKey: Self.enabledKey)
         if let raw = defaults.object(forKey: Self.intervalKey) as? Double,
            let stored = FeedAutoPreviewInterval(rawValue: raw) {
             self.interval = stored
         } else {
-            self.interval = .fiveSeconds
+            self.interval = .twoSeconds
+        }
+        if let raw = defaults.string(forKey: Self.qualityKey),
+           let stored = AppImageQuality(rawValue: raw) {
+            self.quality = stored
+        } else {
+            self.quality = .low
+        }
+        if let raw = defaults.object(forKey: Self.pageCountKey) as? Int {
+            self.pageCount = min(max(raw, 1), Self.maximumPageCount)
+        } else {
+            self.pageCount = Self.maximumPageCount
         }
     }
 }
@@ -58,4 +93,3 @@ extension AppImageQuality {
         }
     }
 }
-

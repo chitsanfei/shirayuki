@@ -557,9 +557,6 @@ struct SettingsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var viewModel = SettingsViewModel()
     @ObservedObject private var localization = AppLocalization.shared
-    @ObservedObject private var memory = UserMemoryStore.shared
-    @ObservedObject private var autoPreview = FeedAutoPreviewStore.shared
-    @ObservedObject private var imageQualityStore = AppImageQualityStore.shared
     
     var body: some View {
         NavigationStack {
@@ -576,83 +573,18 @@ struct SettingsSheet: View {
                     }
                     .accessibilityIdentifier("memorySettingsLink")
 
-                    HStack(spacing: 12) {
-                        Image(systemName: "arrow.triangle.2.circlepath")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(Color.accentColor)
-                            .frame(width: 32, height: 32)
-                            .background(Color.accentColor.opacity(0.12), in: Circle())
-
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(localization.text("memory.autoRefresh"))
-                                .font(.system(size: 15, weight: .medium))
-                            Text(localization.text("memory.autoRefresh.subtitle"))
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-
-                        Spacer(minLength: 8)
-
-                        Toggle("", isOn: $memory.autoRefreshEnabled)
-                            .labelsHidden()
-                            .tint(Color.accentColor)
-                            .accessibilityIdentifier("settingsMemoryAutoRefreshToggle")
+                    NavigationLink {
+                        FeedPreviewSettingsView()
+                    } label: {
+                        SettingsCategoryRow(
+                            icon: "rectangle.stack.badge.play",
+                            title: localization.text("settings.feedPreview"),
+                            subtitle: localization.text("settings.feedPreview.subtitle")
+                        )
                     }
-                    .padding(.vertical, 2)
+                    .accessibilityIdentifier("feedPreviewSettingsLink")
                 } header: {
-                    Text(localization.text("settings.memory"))
-                }
-
-                Section {
-                    Toggle(isOn: $autoPreview.isEnabled) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(localization.text("settings.feedPreview.auto"))
-                                .font(.system(size: 15, weight: .medium))
-                            Text(localization.text("settings.feedPreview.auto.subtitle"))
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    .tint(Color.accentColor)
-                    .accessibilityIdentifier("feedAutoPreviewToggle")
-
-                    if autoPreview.isEnabled {
-                        Picker(
-                            localization.text("settings.feedPreview.interval"),
-                            selection: $autoPreview.interval
-                        ) {
-                            ForEach(FeedAutoPreviewInterval.allCases) { interval in
-                                Text(
-                                    localization.text(
-                                        "settings.feedPreview.seconds",
-                                        interval.seconds
-                                    )
-                                )
-                                .tag(interval)
-                            }
-                        }
-                        .accessibilityIdentifier("feedAutoPreviewInterval")
-
-                        Picker(
-                            localization.text("settings.feedPreview.quality"),
-                            selection: Binding(
-                                get: { imageQualityStore.imageQuality },
-                                set: { imageQualityStore.setImageQuality($0) }
-                            )
-                        ) {
-                            ForEach(AppImageQuality.allCases) { quality in
-                                Text(quality.displayName).tag(quality)
-                            }
-                        }
-                        .accessibilityIdentifier("feedAutoPreviewQuality")
-                    }
-                } header: {
-                    Text(localization.text("settings.feedPreview"))
-                } footer: {
-                    Text(localization.text("settings.feedPreview.disclaimer"))
-                        .font(.footnote)
+                    Text(localization.text("settings.recommendations"))
                 }
 
                 Section {
