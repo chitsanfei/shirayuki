@@ -86,6 +86,7 @@ final class AppNavigationCoordinator: ObservableObject {
     }
 
  
+    #if DEBUG
     func resetForTesting() {
         rootContext = .login
         contexts.removeAll()
@@ -96,6 +97,7 @@ final class AppNavigationCoordinator: ObservableObject {
         requestedTab = nil
         pendingChatPrompt = nil
     }
+    #endif
 
     /// Asks the shell to activate a primary tab.
     func requestTab(_ tab: AppTab) {

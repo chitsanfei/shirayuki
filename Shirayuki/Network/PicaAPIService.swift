@@ -68,13 +68,17 @@ actor PicaAPIService {
     }
     
     /// Fetches complete metadata for one comic.
-    func fetchComicDetail(id: String) async throws -> ComicDetail {
+    func fetchComicDetail(id: String, generation: UInt64? = nil) async throws -> ComicDetail {
         #if DEBUG
         if ScreenshotMockMode.isEnabled {
             return ScreenshotMockFixtures.comicDetail(id: id)
         }
         #endif
-        let response: BaseResponse<ComicDetailsResponse> = try await APIClient.shared.request(.get, path: "comics/\(id)")
+        let response: BaseResponse<ComicDetailsResponse> = try await APIClient.shared.request(
+            .get,
+            path: "comics/\(id)",
+            expectedGeneration: generation
+        )
         return response.data.comic
     }
     /// Fetches one page of comments for a comic.
@@ -229,13 +233,17 @@ actor PicaAPIService {
     }
     
     /// Toggles the authenticated user's like state for a comic.
-    func likeComic(id: String) async throws -> ActionResponse {
-        let response: BaseResponse<ActionResponse> = try await APIClient.shared.request(.post, path: "comics/\(id)/like")
+    func likeComic(id: String, generation: UInt64) async throws -> ActionResponse {
+        let response: BaseResponse<ActionResponse> = try await APIClient.shared.request(
+            .post,
+            path: "comics/\(id)/like",
+            expectedGeneration: generation
+        )
         return response.data
     }
     
     /// Toggles the authenticated user's favorite state for a comic.
-    func favoriteComic(id: String, generation: UInt64? = nil) async throws -> ActionResponse {
+    func favoriteComic(id: String, generation: UInt64) async throws -> ActionResponse {
         let response: BaseResponse<ActionResponse> = try await APIClient.shared.request(
             .post, path: "comics/\(id)/favourite", expectedGeneration: generation
         )
@@ -280,7 +288,7 @@ actor PicaAPIService {
     
     // MARK: - User
     /// Fetches the authenticated user's profile.
-    func fetchUserProfile(generation: UInt64? = nil) async throws -> UserProfileResponse {
+    func fetchUserProfile(generation: UInt64) async throws -> UserProfileResponse {
         #if DEBUG
         if ScreenshotMockMode.isEnabled {
             return ScreenshotMockFixtures.userProfile
@@ -293,7 +301,11 @@ actor PicaAPIService {
     }
     
     /// Fetches one page of the authenticated user's favorite comics.
-    func fetchFavoriteComics(page: Int = 1, sort: ComicSortType = .dd) async throws -> ComicsList {
+    func fetchFavoriteComics(
+        page: Int = 1,
+        sort: ComicSortType = .dd,
+        generation: UInt64
+    ) async throws -> ComicsList {
         #if DEBUG
         if ScreenshotMockMode.isEnabled {
             let docs = ScreenshotMockFixtures.recommendedComics
@@ -303,7 +315,8 @@ actor PicaAPIService {
         let response: BaseResponse<ComicsResponse> = try await APIClient.shared.request(
             .get,
             path: "users/favourite",
-            query: ["page": String(page), "s": sort.rawValue]
+            query: ["page": String(page), "s": sort.rawValue],
+            expectedGeneration: generation
         )
         return response.data.comics
     }
