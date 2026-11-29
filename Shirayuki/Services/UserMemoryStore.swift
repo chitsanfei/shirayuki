@@ -75,6 +75,7 @@ final class UserMemoryStore: ObservableObject {
     private let defaults: UserDefaults
     private let preferences: FeedPreferenceStore
     private var accountID: String?
+    private var activeGenerationID: UUID?
 
     init(
         defaults: UserDefaults = .standard,
@@ -130,6 +131,10 @@ final class UserMemoryStore: ObservableObject {
     }
 
     private func reload() {
+        // Detach any prior account's in-flight generation so switching accounts
+        // never blocks the incoming account from generating its own portrait.
+        activeGenerationID = nil
+        isGenerating = false
         guard let profileKey = scopedKey(Self.profileKey),
               let strengthKey = scopedKey(Self.strengthKey),
               let autoRefreshKey = scopedKey(Self.autoRefreshKey),
@@ -260,9 +265,16 @@ final class UserMemoryStore: ObservableObject {
             return .failed
         }
 
+        let generationID = UUID()
+        activeGenerationID = generationID
         isGenerating = true
         lastErrorCode = nil
-        defer { isGenerating = false }
+        defer {
+            if activeGenerationID == generationID {
+                activeGenerationID = nil
+                isGenerating = false
+            }
+        }
         // Saving or resetting the profile while this request is in flight must
         // win over the response, so remember which revision it was built from.
         let capturedRevision = profileRevision
@@ -308,7 +320,8 @@ final class UserMemoryStore: ObservableObject {
 
         do {
             let envelope = try await transport.complete(request)
-            guard capturedRevision == profileRevision else { return .discarded }
+            guard activeGenerationID == generationID,
+                  capturedRevision == profileRevision else { return .discarded }
             let learnedLikes = preferences.topLikedTags(limit: 8)
             let fallbackLikes = (profile?.likedTags.isEmpty == false ? profile?.likedTags : learnedLikes) ?? []
             guard let text = envelope.text,
@@ -318,7 +331,8 @@ final class UserMemoryStore: ObservableObject {
                       fallbackLikes: fallbackLikes,
                       fallbackDislikes: profile?.dislikedTags ?? []
                   ) else {
-                guard capturedRevision == profileRevision else { return .discarded }
+                guard activeGenerationID == generationID,
+                      capturedRevision == profileRevision else { return .discarded }
                 lastErrorCode = "generation_failed"
                 return .failed
             }
@@ -326,13 +340,15 @@ final class UserMemoryStore: ObservableObject {
                 ? .committed
                 : .discarded
         } catch let error as OpenAITransportError {
-            guard capturedRevision == profileRevision else { return .discarded }
+            guard activeGenerationID == generationID,
+                  capturedRevision == profileRevision else { return .discarded }
             lastErrorCode = error.code == .configurationRequired
                 ? "configuration_required"
                 : "generation_failed"
             return .failed
         } catch {
-            guard capturedRevision == profileRevision else { return .discarded }
+            guard activeGenerationID == generationID,
+                  capturedRevision == profileRevision else { return .discarded }
             lastErrorCode = "generation_failed"
             return .failed
         }

@@ -15,6 +15,8 @@ struct MemorySettingsView: View {
     @State private var newDislikedTag = ""
     @State private var showsResetConfirmation = false
     @State private var toastMessage: String?
+    @State private var toastToken = UUID()
+    @State private var toastDismissTask: Task<Void, Never>?
 
     var body: some View {
         ScrollView {
@@ -70,6 +72,10 @@ struct MemorySettingsView: View {
             systemImage: "checkmark.circle.fill",
             bottomPadding: 28
         )
+        .onDisappear {
+            toastDismissTask?.cancel()
+            toastDismissTask = nil
+        }
         .agentPageContext(
             .nonSettingsSheet(parent: .tab(AppTab.profile.rawValue), kind: "memory")
         )
@@ -608,12 +614,14 @@ struct MemorySettingsView: View {
     }
 
     private func showToast(_ text: String) {
+        let token = UUID()
+        toastToken = token
         toastMessage = text
-        Task { @MainActor in
+        toastDismissTask?.cancel()
+        toastDismissTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 1_800_000_000)
-            if toastMessage == text {
-                toastMessage = nil
-            }
+            guard !Task.isCancelled, toastToken == token else { return }
+            toastMessage = nil
         }
     }
 }
