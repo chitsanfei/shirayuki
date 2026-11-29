@@ -298,6 +298,11 @@ jobs:
           tar -xf /tmp/shirayuki-products-download/shirayuki-test-products.tar -C /tmp/shirayuki-dd
           xcrun simctl bootstatus "${{ steps.simulator.outputs.device_id }}" -b
           xcrun simctl ui "${{ steps.simulator.outputs.device_id }}" appearance light >/dev/null 2>&1 || true
+          # Pre-install and warm-launch the SUT so the first test in either shard does not absorb cold launch + AX session startup inside a 15s wait.
+          xcrun simctl install "${{ steps.simulator.outputs.device_id }}" /tmp/shirayuki-dd/Build/Products/Debug-iphonesimulator/Shirayuki.app
+          xcrun simctl launch "${{ steps.simulator.outputs.device_id }}" shizukuworld.shirayuki -uitest-unauthenticated >/dev/null 2>&1 || true
+          sleep 2
+          xcrun simctl terminate "${{ steps.simulator.outputs.device_id }}" shizukuworld.shirayuki >/dev/null 2>&1 || true
           xcrun simctl launch "${{ steps.simulator.outputs.device_id }}" com.apple.Preferences >/dev/null 2>&1 || true
           xcrun simctl terminate "${{ steps.simulator.outputs.device_id }}" com.apple.Preferences >/dev/null 2>&1 || true
 
@@ -342,8 +347,8 @@ jobs:
             -derivedDataPath /tmp/shirayuki-dd \
             -resultBundlePath "$result_bundle_path" \
             "${filter_args[@]}" \
+            -disableAutomaticPackageResolution \
             -parallel-testing-enabled NO \
-            -quiet \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \

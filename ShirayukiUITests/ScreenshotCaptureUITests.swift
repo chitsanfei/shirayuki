@@ -10,11 +10,15 @@ final class ScreenshotCaptureUITests: XCTestCase {
     func testCaptureShowcaseScreenshots() throws {
         addTeardownBlock {
             MainActor.assumeIsolated {
-                XCUIDevice.shared.orientation = .portrait
+                if XCUIDevice.shared.orientation != .portrait {
+                    XCUIDevice.shared.orientation = .portrait
+                }
             }
         }
 
-        XCUIDevice.shared.orientation = .portrait
+        if XCUIDevice.shared.orientation != .portrait {
+            XCUIDevice.shared.orientation = .portrait
+        }
 
         let app = XCUIApplication()
         app.launchArguments = ["--screenshot-mock"]
@@ -195,6 +199,15 @@ final class ScreenshotCaptureUITests: XCTestCase {
         file: StaticString = #filePath,
         line: UInt = #line
     ) {
+        if format == "exists == true", let element = object as? XCUIElement {
+            XCTAssertTrue(
+                element.waitForExistence(timeout: timeout),
+                "Predicate timed out: \(format)",
+                file: file,
+                line: line
+            )
+            return
+        }
         let predicate: NSPredicate
         if format.contains("isHittable") {
             predicate = NSPredicate { evaluatedObject, _ in

@@ -96,25 +96,23 @@ final class ShirayukiUITests: XCTestCase {
         XCTAssertTrue(app.switches["agentRiskAuthorizationToggle"].exists)
         XCTAssertEqual(app.switches["agentRiskAuthorizationToggle"].value as? String, "1")
         attachScreenshot(app, name: "Agent sessions and risk authorization")
-        app.swipeUp()
         let toolCallLimit = app.steppers["agentToolCallLimitStepper"]
+        scrollSettingsFormUntilOnScreen(toolCallLimit, in: app)
         XCTAssertTrue(toolCallLimit.waitForExistence(timeout: 6))
         XCTAssertTrue((toolCallLimit.value as? String)?.contains("10") == true)
-        XCTAssertTrue(app.switches["agentAutoCompactToggle"].waitForExistence(timeout: 6))
-        XCTAssertTrue(
-            app.buttons.matching(identifier: "agentAutoCompactThresholdPicker")
-                .firstMatch.waitForExistence(timeout: 6)
-        )
-        app.swipeUp()
-        XCTAssertTrue(
-            app.buttons.matching(identifier: "agentSettingsApplyButton")
-                .firstMatch.waitForExistence(timeout: 6)
-        )
-        XCTAssertTrue(
-            app.buttons.matching(identifier: "agentSettingsClearButton")
-                .firstMatch.waitForExistence(timeout: 6)
-        )
+        let autoCompactToggle = app.switches["agentAutoCompactToggle"]
+        scrollSettingsFormUntilOnScreen(autoCompactToggle, in: app)
+        XCTAssertTrue(autoCompactToggle.waitForExistence(timeout: 6))
+        let thresholdPicker = app.buttons.matching(identifier: "agentAutoCompactThresholdPicker").firstMatch
+        scrollSettingsFormUntilOnScreen(thresholdPicker, in: app)
+        XCTAssertTrue(thresholdPicker.waitForExistence(timeout: 6))
+
         let apply = app.buttons.matching(identifier: "agentSettingsApplyButton").firstMatch
+        scrollSettingsFormUntilOnScreen(apply, in: app)
+        XCTAssertTrue(apply.waitForExistence(timeout: 6))
+        let clearToken = app.buttons.matching(identifier: "agentSettingsClearButton").firstMatch
+        scrollSettingsFormUntilOnScreen(clearToken, in: app)
+        XCTAssertTrue(clearToken.waitForExistence(timeout: 6))
         safeTap(apply, in: app, timeout: 8)
         let resultAlert = app.alerts.firstMatch
         XCTAssertTrue(resultAlert.waitForExistence(timeout: 6))
@@ -125,7 +123,7 @@ final class ShirayukiUITests: XCTestCase {
             timeout: 8
         )
 
-        let clearToken = app.buttons.matching(identifier: "agentSettingsClearButton").firstMatch
+        scrollSettingsFormUntilOnScreen(clearToken, in: app)
         XCTAssertTrue(clearToken.waitForExistence(timeout: 6))
         safeTap(clearToken, in: app, timeout: 8)
         let confirmClear = app.buttons.matching(identifier: "agentSettingsConfirm-clearToken").firstMatch
@@ -138,9 +136,7 @@ final class ShirayukiUITests: XCTestCase {
         safeTap(clearedNotice, in: app, timeout: 8)
 
         let reset = app.buttons.matching(identifier: "agentSettingsResetButton").firstMatch
-        for _ in 0..<2 where !isElementOnScreen(reset, in: app) {
-            app.swipeUp()
-        }
+        scrollSettingsFormUntilOnScreen(reset, in: app)
         XCTAssertTrue(reset.waitForExistence(timeout: 6))
         safeTap(reset, in: app, timeout: 8)
         let confirmReset = app.buttons.matching(identifier: "agentSettingsConfirm-reset").firstMatch
@@ -188,9 +184,7 @@ final class ShirayukiUITests: XCTestCase {
         let settingsButton = app.buttons["settingsButton"]
         safeTap(settingsButton, in: app, timeout: 12)
         let storage = app.buttons["storageSettingsLink"]
-        for _ in 0..<5 where !isElementOnScreen(storage, in: app) {
-            app.swipeUp()
-        }
+        scrollSettingsFormUntilOnScreen(storage, in: app)
         safeTap(storage, in: app, timeout: 8)
 
         let clearOffline = app.buttons["storageSettingsClearOfflineButton"]
@@ -769,6 +763,36 @@ final class ShirayukiUITests: XCTestCase {
     }
 
     @MainActor
+    private func scrollSettingsFormUntilOnScreen(
+        _ target: XCUIElement,
+        in app: XCUIApplication,
+        maxSwipes: Int = 6
+    ) {
+        for _ in 0..<maxSwipes where !isElementOnScreen(target, in: app, verticalInset: 48) {
+            let collectionView = app.collectionViews.firstMatch
+            let containerFrame = Self.snapshotFrame(collectionView)
+                ?? Self.snapshotFrame(element(app, id: "settingsSheet"))
+                ?? Self.snapshotFrame(app)
+            let appFrame = Self.snapshotFrame(app) ?? containerFrame
+            guard let rect = containerFrame, let root = appFrame, !rect.isEmpty else {
+                app.swipeUp()
+                continue
+            }
+            // Drag along the inset grouped outer margin (x = minX + 10) so no
+            // Menu Picker, Switch, Stepper, or TextField cell intercepts the pan.
+            let dragX = rect.minX + 10 - root.minX
+            let startY = rect.minY + rect.height * 0.78 - root.minY
+            let endY = rect.minY + rect.height * 0.22 - root.minY
+            let start = app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: dragX, dy: startY))
+            let end = app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: dragX, dy: endY))
+            start.press(forDuration: 0.05, thenDragTo: end)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+        }
+    }
+
+    @MainActor
     @discardableResult
     private func waitForValidFrame(
         _ element: XCUIElement,
@@ -870,6 +894,15 @@ final class ShirayukiUITests: XCTestCase {
         file: StaticString = #filePath,
         line: UInt = #line
     ) {
+        if format == "exists == true", let element = object as? XCUIElement {
+            XCTAssertTrue(
+                element.waitForExistence(timeout: timeout),
+                message ?? "Predicate timed out: \(format)",
+                file: file,
+                line: line
+            )
+            return
+        }
         let predicate: NSPredicate
         if format.contains("isHittable") {
             predicate = NSPredicate { evaluatedObject, _ in
