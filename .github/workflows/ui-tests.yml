@@ -1,6 +1,9 @@
 name: Run UI Tests
 
 on:
+  push:
+    branches:
+      - master
   pull_request:
     branches:
       - master
@@ -51,7 +54,7 @@ jobs:
               payload = JSON.parse(STDIN.read)
               preferred = ["iPhone 17", "iPhone 16", "iPhone 15"]
               sdk_major_minor = ENV["SDK_VER"].to_s.split(".").first(2).map(&:to_i)
-              runtimes = payload.fetch("runtimes", [])
+              runtimes = (payload["runtimes"] || [])
                 .select { |r| r["isAvailable"] == true && r["name"].to_s.start_with?("iOS") }
               ver_key = ->(r) { r["version"].to_s.split(".").map(&:to_i) }
               rt_by_id = runtimes.each_with_object({}) { |r, h| h[r["identifier"]] = r }
@@ -82,9 +85,33 @@ jobs:
                 exit 0
               end
 
-              dt = preferred.lazy.filter_map { |m| payload.fetch("devicetypes", []).find { |d| d["name"] == m } }.first
+              # /usr/bin/ruby is the macOS base-system Ruby 2.6, which has no
+              # Enumerable#filter_map. Pick the runtime first and keep only
+              # device types compatible with it before printing CREATE.
               rt = runtimes.max_by { |r| [ver_key.call(r).first(2) == sdk_major_minor ? 1 : 0, ver_key.call(r)] }
-              abort("No compatible iPhone 15/16/17 simulator available") unless dt && rt
+              abort("No iOS simulator runtime available") unless rt
+
+              supported = (rt["supportedDeviceTypes"] || []).map { |d| d["identifier"] }
+              device_types = (payload["devicetypes"] || []).select do |d|
+                supported.empty? || supported.include?(d["identifier"])
+              end
+
+              dt = nil
+              preferred.each do |name|
+                dt = device_types.find { |d| d["name"] == name }
+                break if dt
+              end
+
+              # Deterministic fallback: the newest supported iPhone device type.
+              if dt.nil?
+                iphones = device_types.select { |d| d["name"].to_s.start_with?("iPhone") }
+                standard = iphones.reject { |d| d["name"].to_s.include?("Duo") }
+                pool = standard.empty? ? iphones : standard
+                iphone_version = ->(d) { d["name"].to_s.scan(/\d+/).map(&:to_i) }
+                dt = pool.sort_by { |d| iphone_version.call(d) }.last
+              end
+
+              abort("No iPhone simulator device type or iOS runtime available") unless dt && rt
               puts "CREATE\tShirayuki CI #{dt["name"]}\t#{dt["identifier"]}\t#{rt["identifier"]}"
             '
           )"
@@ -185,7 +212,7 @@ jobs:
               payload = JSON.parse(STDIN.read)
               preferred = ["iPhone 17", "iPhone 16", "iPhone 15"]
               sdk_major_minor = ENV["SDK_VER"].to_s.split(".").first(2).map(&:to_i)
-              runtimes = payload.fetch("runtimes", [])
+              runtimes = (payload["runtimes"] || [])
                 .select { |r| r["isAvailable"] == true && r["name"].to_s.start_with?("iOS") }
               ver_key = ->(r) { r["version"].to_s.split(".").map(&:to_i) }
               rt_by_id = runtimes.each_with_object({}) { |r, h| h[r["identifier"]] = r }
@@ -216,9 +243,33 @@ jobs:
                 exit 0
               end
 
-              dt = preferred.lazy.filter_map { |m| payload.fetch("devicetypes", []).find { |d| d["name"] == m } }.first
+              # /usr/bin/ruby is the macOS base-system Ruby 2.6, which has no
+              # Enumerable#filter_map. Pick the runtime first and keep only
+              # device types compatible with it before printing CREATE.
               rt = runtimes.max_by { |r| [ver_key.call(r).first(2) == sdk_major_minor ? 1 : 0, ver_key.call(r)] }
-              abort("No compatible iPhone 15/16/17 simulator available") unless dt && rt
+              abort("No iOS simulator runtime available") unless rt
+
+              supported = (rt["supportedDeviceTypes"] || []).map { |d| d["identifier"] }
+              device_types = (payload["devicetypes"] || []).select do |d|
+                supported.empty? || supported.include?(d["identifier"])
+              end
+
+              dt = nil
+              preferred.each do |name|
+                dt = device_types.find { |d| d["name"] == name }
+                break if dt
+              end
+
+              # Deterministic fallback: the newest supported iPhone device type.
+              if dt.nil?
+                iphones = device_types.select { |d| d["name"].to_s.start_with?("iPhone") }
+                standard = iphones.reject { |d| d["name"].to_s.include?("Duo") }
+                pool = standard.empty? ? iphones : standard
+                iphone_version = ->(d) { d["name"].to_s.scan(/\d+/).map(&:to_i) }
+                dt = pool.sort_by { |d| iphone_version.call(d) }.last
+              end
+
+              abort("No iPhone simulator device type or iOS runtime available") unless dt && rt
               puts "CREATE\tShirayuki CI #{dt["name"]}\t#{dt["identifier"]}\t#{rt["identifier"]}"
             '
           )"
