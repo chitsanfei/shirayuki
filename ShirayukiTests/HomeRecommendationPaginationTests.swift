@@ -146,62 +146,59 @@ final class HomeRecommendationPaginationTests: XCTestCase {
         )
         await appState.loadUserProfile()
 
-        let (seedRequests, seedContinuations) = AsyncStream<
-            CheckedContinuation<ComicsList, Error>
-        >.makeStream()
-        var seedIterator = seedRequests.makeAsyncIterator()
-
-        let viewModel = HomeViewModel(
-            appState: appState,
-            preferenceStore: feed,
-            memoryStore: memory,
-            favoritesSeeder: {
-                try await withCheckedThrowingContinuation { continuation in
-                    seedContinuations.yield(continuation)
+        try await withSuspendedCallGate { (seedGate: SuspendedCallGate<UInt64, ComicsList>) in
+            let viewModel = HomeViewModel(
+                appState: appState,
+                preferenceStore: feed,
+                memoryStore: memory,
+                favoritesSeeder: { generation in
+                    try await seedGate.suspend(input: generation)
                 }
+            )
+
+            // Account A starts seeding favorites.
+            let seedATask = Task { await viewModel.performFavoriteSeedIfNeeded() }
+            guard let seedACall = await seedGate.nextCall(description: "favorite seed request for Account A") else {
+                seedATask.cancel()
+                return
             }
-        )
 
-        // Account A starts seeding favorites.
-        let seedATask = Task { await viewModel.performFavoriteSeedIfNeeded() }
-        guard let seedAContinuation = await seedIterator.next() else {
-            return XCTFail("Expected favorite seed request for Account A")
+            // Before A's favorites return, user switches to Account B.
+            try await appState.login(username: "account-b", password: "pw")
+            XCTAssertEqual(appState.userProfile?.user.id, "account-b")
+
+            // Resume A's delayed favorite list; it must not pollute B's scope.
+            seedACall.continuation.resume(returning: ComicsList(
+                docs: [comic("a-fav", tags: ["猎奇"])],
+                limit: 20,
+                page: 1,
+                pages: 1,
+                total: 1
+            ))
+            await seedATask.value
+
+            XCTAssertFalse(feed.isFavorited("a-fav"))
+            XCTAssertTrue(feed.tagWeights.isEmpty)
+
+            // Account B can still seed its own favorites cleanly.
+            let seedBTask = Task { await viewModel.performFavoriteSeedIfNeeded() }
+            guard let seedBCall = await seedGate.nextCall(description: "favorite seed request for Account B") else {
+                seedBTask.cancel()
+                return
+            }
+            seedBCall.continuation.resume(returning: ComicsList(
+                docs: [comic("b-fav", tags: ["治愈"])],
+                limit: 20,
+                page: 1,
+                pages: 1,
+                total: 1
+            ))
+            await seedBTask.value
+
+            XCTAssertTrue(feed.isFavorited("b-fav"))
+            XCTAssertGreaterThan(feed.tagWeights["治愈"] ?? 0, 0)
+            XCTAssertNil(feed.tagWeights["猎奇"])
         }
-
-        // Before A's favorites return, user switches to Account B.
-        try await appState.login(username: "account-b", password: "pw")
-        XCTAssertEqual(appState.userProfile?.user.id, "account-b")
-
-        // Resume A's delayed favorite list; it must not pollute B's scope.
-        seedAContinuation.resume(returning: ComicsList(
-            docs: [comic("a-fav", tags: ["猎奇"])],
-            limit: 20,
-            page: 1,
-            pages: 1,
-            total: 1
-        ))
-        await seedATask.value
-
-        XCTAssertFalse(feed.isFavorited("a-fav"))
-        XCTAssertTrue(feed.tagWeights.isEmpty)
-
-        // Account B can still seed its own favorites cleanly.
-        let seedBTask = Task { await viewModel.performFavoriteSeedIfNeeded() }
-        guard let seedBContinuation = await seedIterator.next() else {
-            return XCTFail("Expected favorite seed request for Account B")
-        }
-        seedBContinuation.resume(returning: ComicsList(
-            docs: [comic("b-fav", tags: ["治愈"])],
-            limit: 20,
-            page: 1,
-            pages: 1,
-            total: 1
-        ))
-        await seedBTask.value
-
-        XCTAssertTrue(feed.isFavorited("b-fav"))
-        XCTAssertGreaterThan(feed.tagWeights["治愈"] ?? 0, 0)
-        XCTAssertNil(feed.tagWeights["猎奇"])
     }
 
     func testStaleRecommendationBatchDoesNotOverwriteRefreshedTagCursors() async {
@@ -213,58 +210,57 @@ final class HomeRecommendationPaginationTests: XCTestCase {
         memory.applyAccountScope("account-cursor")
         memory.saveManual(summary: "喜欢治愈", likedTags: ["治愈"], dislikedTags: [])
 
-        let (fetchRequests, fetchContinuations) = AsyncStream<
-            CheckedContinuation<ComicsList, Error>
-        >.makeStream()
-        var fetchIterator = fetchRequests.makeAsyncIterator()
+        await withSuspendedCallGate { (fetchGate: SuspendedCallGate<ComicsPayload, ComicsList>) in
+            let viewModel = HomeViewModel(
+                preferenceStore: feed,
+                memoryStore: memory,
+                comicsFetcher: { payload in
+                    try await fetchGate.suspend(input: payload)
+                },
+                rankFetcher: { _ in ComicsList(docs: [], limit: 20, page: 1, pages: 1, total: 0) }
+            )
 
-        let viewModel = HomeViewModel(
-            preferenceStore: feed,
-            memoryStore: memory,
-            comicsFetcher: { _ in
-                try await withCheckedThrowingContinuation { continuation in
-                    fetchContinuations.yield(continuation)
-                }
-            },
-            rankFetcher: { _ in ComicsList(docs: [], limit: 20, page: 1, pages: 1, total: 0) }
-        )
+            // Batch 1 is in flight and will attempt to set cursor to page 4 when resumed.
+            let staleTask = Task { await viewModel.loadComics(reset: true) }
+            guard let staleCall = await fetchGate.nextCall(description: "initial stale request") else {
+                staleTask.cancel()
+                return
+            }
 
-        // Batch 1 is in flight and will attempt to set cursor to page 4 when resumed.
-        let staleTask = Task { await viewModel.loadComics(reset: true) }
-        guard let staleContinuation = await fetchIterator.next() else {
-            return XCTFail("Expected initial request")
+            // User refreshes before batch 1 completes: fresh batch gets page 1 -> cursor becomes 2.
+            let refreshTask = Task { await viewModel.refresh() }
+            guard let refreshCall = await fetchGate.nextCall(description: "refresh request") else {
+                staleCall.continuation.resume(throwing: CancellationError())
+                staleTask.cancel()
+                refreshTask.cancel()
+                return
+            }
+            refreshCall.continuation.resume(returning: ComicsList(
+                docs: [comic("fresh-1")],
+                limit: 20,
+                page: 1,
+                pages: 5,
+                total: 100
+            ))
+            await refreshTask.value
+
+            XCTAssertEqual(viewModel.comics.map(\.id), ["fresh-1"])
+            XCTAssertEqual(viewModel.recommendedCursorForTesting(tag: "治愈"), 2)
+
+            // Stale request resumes returning page 3 (which wants cursor = 4); both its
+            // comics and its cursor must be discarded.
+            staleCall.continuation.resume(returning: ComicsList(
+                docs: [comic("stale-3")],
+                limit: 20,
+                page: 3,
+                pages: 5,
+                total: 100
+            ))
+            await staleTask.value
+
+            XCTAssertEqual(viewModel.comics.map(\.id), ["fresh-1"])
+            XCTAssertEqual(viewModel.recommendedCursorForTesting(tag: "治愈"), 2)
         }
-
-        // User refreshes before batch 1 completes: fresh batch gets page 1 -> cursor becomes 2.
-        let refreshTask = Task { await viewModel.refresh() }
-        guard let refreshContinuation = await fetchIterator.next() else {
-            return XCTFail("Expected refresh request")
-        }
-        refreshContinuation.resume(returning: ComicsList(
-            docs: [comic("fresh-1")],
-            limit: 20,
-            page: 1,
-            pages: 5,
-            total: 100
-        ))
-        await refreshTask.value
-
-        XCTAssertEqual(viewModel.comics.map(\.id), ["fresh-1"])
-        XCTAssertEqual(viewModel.recommendedCursorForTesting(tag: "治愈"), 2)
-
-        // Stale request resumes returning page 3 (which wants cursor = 4); both its
-        // comics and its cursor must be discarded.
-        staleContinuation.resume(returning: ComicsList(
-            docs: [comic("stale-3")],
-            limit: 20,
-            page: 3,
-            pages: 5,
-            total: 100
-        ))
-        await staleTask.value
-
-        XCTAssertEqual(viewModel.comics.map(\.id), ["fresh-1"])
-        XCTAssertEqual(viewModel.recommendedCursorForTesting(tag: "治愈"), 2)
     }
 
     func testBoundedThreePageProbeWithUnprobedTagPagesKeepsPaginationOpenForPageFour() async {
@@ -354,5 +350,199 @@ final class HomeRecommendationPaginationTests: XCTestCase {
         await closedVM.loadNextPage()
         XCTAssertTrue(closedVM.isRecommendedTagExhaustedForTesting(tag: "单页"))
         XCTAssertEqual(closedVM.currentPage, closedVM.totalPages)
+    }
+
+    func testHomeViewModelReloadsOnceWhenAccountScopeBindsAndSkipsWhileLoggedOut() async throws {
+        let (defaults, suiteName) = makeDefaults("home-scope-reload")
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let feed = FeedPreferenceStore(defaults: defaults)
+        let memory = UserMemoryStore(defaults: defaults, preferences: feed)
+        memory.applyAccountScope("account-a")
+        memory.saveManual(summary: "A", likedTags: ["治愈"], dislikedTags: [])
+        memory.applyAccountScope("account-b")
+        memory.saveManual(summary: "B", likedTags: ["科幻"], dislikedTags: [])
+        memory.applyAccountScope(nil)
+
+        actor ProfileRouter {
+            var currentID = "account-a"
+            func setID(_ next: String) { currentID = next }
+            func profile() -> UserProfileResponse {
+                UserProfileResponse(user: UserProfile(id: currentID, name: currentID))
+            }
+        }
+        let router = ProfileRouter()
+
+        let appState = AppState(
+            forTestingWithInitialToken: "token-a",
+            memoryStore: memory,
+            preferenceStore: feed,
+            login: { username, _ in
+                await router.setID(username)
+                return "token-\(username)"
+            },
+            fetchProfile: { await router.profile() }
+        )
+        await appState.loadUserProfile()
+
+        actor FetchRecorder {
+            var tags: [String] = []
+            func record(_ tag: String) { tags.append(tag) }
+            func allTags() -> [String] { tags }
+        }
+        let recorder = FetchRecorder()
+
+        let viewModel = HomeViewModel(
+            appState: appState,
+            preferenceStore: feed,
+            memoryStore: memory,
+            comicsFetcher: { payload in
+                let tag = payload.t ?? ""
+                await recorder.record(tag)
+                return ComicsList(
+                    docs: [ComicSummary(id: "comic-\(tag)", title: "Comic \(tag)")],
+                    limit: 20,
+                    page: 1,
+                    pages: 1,
+                    total: 1
+                )
+            },
+            rankFetcher: { _ in ComicsList(docs: [], limit: 20, page: 1, pages: 1, total: 0) },
+            favoritesSeeder: { _ in ComicsList(docs: [], limit: 20, page: 1, pages: 1, total: 0) }
+        )
+
+        await viewModel.loadHome()
+        XCTAssertEqual(viewModel.comics.map(\.id), ["comic-治愈"])
+
+        // Logging out must clear comics without firing a signed-out fetch.
+        appState.logout()
+        await viewModel.reloadForActiveScopeIfNeeded()
+        XCTAssertTrue(viewModel.comics.isEmpty)
+        let tagsWhileLoggedOut = await recorder.allTags()
+        XCTAssertEqual(tagsWhileLoggedOut, ["治愈"])
+
+        // Signing in as account-b reloads once with B's memory scope.
+        try await appState.login(username: "account-b", password: "pw")
+        await waitUntil(description: "HomeViewModel reloads for account B") {
+            viewModel.comics.map(\.id) == ["comic-科幻"]
+        }
+        await viewModel.reloadForActiveScopeIfNeeded()
+        let finalTags = await recorder.allTags()
+        XCTAssertEqual(finalTags, ["治愈", "科幻"])
+    }
+
+    func testEmptyInitialTagsOrFilteredBatchesKeepPaginationContinuing() async {
+        let (defaults, suiteName) = makeDefaults("home-empty-first-tags")
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let feed = FeedPreferenceStore(defaults: defaults)
+        let memory = UserMemoryStore(defaults: defaults, preferences: feed)
+        memory.applyAccountScope("account-4tags")
+        memory.saveManual(summary: "4 tags", likedTags: ["t1", "t2", "t3", "t4"], dislikedTags: [])
+
+        let viewModel = HomeViewModel(
+            preferenceStore: feed,
+            memoryStore: memory,
+            comicsFetcher: { payload in
+                if payload.t == "t4" {
+                    return ComicsList(
+                        docs: [ComicSummary(id: "found-in-fourth-tag", title: "Fourth Tag Comic")],
+                        limit: 20,
+                        page: 1,
+                        pages: 2,
+                        total: 2
+                    )
+                }
+                // First 3 sampled tags are completely empty on their single page.
+                return ComicsList(docs: [], limit: 20, page: 1, pages: 1, total: 0)
+            },
+            rankFetcher: { _ in ComicsList(docs: [], limit: 20, page: 1, pages: 1, total: 0) }
+        )
+
+        // Batch 1 hits 3 empty tags, leaving the 4th eligible tag unprobed.
+        await viewModel.loadComics(reset: true)
+        if viewModel.comics.isEmpty {
+            XCTAssertTrue(
+                viewModel.shouldLoadFilteredPage(for: BlockedWordSnapshot(revision: 0, rules: [])),
+                "Empty initial batch must trigger continuation while the 4th tag remains"
+            )
+            await viewModel.loadNextPage()
+        }
+        XCTAssertEqual(viewModel.comics.map(\.id), ["found-in-fourth-tag"])
+    }
+
+    func testRecommendedBatchPropagatesErrorWhenAllSourcesFailButNotOnEmptySuccess() async {
+        let (defaults, suiteName) = makeDefaults("home-rec-error")
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let feed = FeedPreferenceStore(defaults: defaults)
+        let memory = UserMemoryStore(defaults: defaults, preferences: feed)
+        feed.applyAccountScope("account-err")
+        feed.isPersonalizationEnabled = false
+
+        let failingVM = HomeViewModel(
+            preferenceStore: feed,
+            memoryStore: memory,
+            comicsFetcher: { _ in ComicsList(docs: [], limit: 20, page: 1, pages: 1, total: 0) },
+            rankFetcher: { _ in throw APIError.networkError(URLError(.timedOut)) }
+        )
+        await failingVM.loadComics(reset: true)
+        XCTAssertNotNil(failingVM.errorMessage)
+
+        let emptySuccessVM = HomeViewModel(
+            preferenceStore: feed,
+            memoryStore: memory,
+            comicsFetcher: { _ in ComicsList(docs: [], limit: 20, page: 1, pages: 1, total: 0) },
+            rankFetcher: { _ in ComicsList(docs: [], limit: 20, page: 1, pages: 1, total: 0) }
+        )
+        await emptySuccessVM.loadComics(reset: true)
+        XCTAssertNil(emptySuccessVM.errorMessage)
+        XCTAssertEqual(emptySuccessVM.currentPage, emptySuccessVM.totalPages)
+    }
+
+    func testPersonalizationDisabledAdvancesAcrossUntriedChartsAndStopsWithoutLooping() async {
+        let (defaults, suiteName) = makeDefaults("home-rank-fallback-stop")
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let feed = FeedPreferenceStore(defaults: defaults)
+        let memory = UserMemoryStore(defaults: defaults, preferences: feed)
+        feed.applyAccountScope("account-ranks")
+        feed.isPersonalizationEnabled = false
+
+        actor RankServer {
+            var calls: [ComicRankType] = []
+            func fetch(_ type: ComicRankType) -> ComicsList {
+                calls.append(type)
+                // Every chart returns only "dup-1", forcing fallback to advance across untried charts.
+                return ComicsList(
+                    docs: [ComicSummary(id: "dup-1", title: "Dup")],
+                    limit: 20,
+                    page: 1,
+                    pages: 1,
+                    total: 1
+                )
+            }
+            func requested() -> [ComicRankType] { calls }
+        }
+        let server = RankServer()
+
+        let viewModel = HomeViewModel(
+            preferenceStore: feed,
+            memoryStore: memory,
+            comicsFetcher: { _ in ComicsList(docs: [], limit: 20, page: 1, pages: 1, total: 0) },
+            rankFetcher: { type in await server.fetch(type) }
+        )
+
+        // Batch 1 takes the first untried chart, gets dup-1, and leaves 2 charts untried.
+        await viewModel.loadComics(reset: true)
+        XCTAssertEqual(viewModel.comics.map(\.id), ["dup-1"])
+        XCTAssertLessThan(viewModel.currentPage, viewModel.totalPages)
+
+        // Batch 2 walks remaining untried charts, sees all duplicates, and stops cleanly.
+        await viewModel.loadNextPage()
+        let called = await server.requested()
+        XCTAssertEqual(Set(called), Set(ComicRankType.allCases))
+        XCTAssertEqual(called.count, 3)
+        XCTAssertEqual(viewModel.currentPage, viewModel.totalPages)
     }
 }
