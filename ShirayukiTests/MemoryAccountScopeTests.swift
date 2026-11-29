@@ -109,15 +109,15 @@ final class MemoryAccountScopeTests: XCTestCase {
             model: "model",
             isAIGenerated: true
         )
-        XCTAssertFalse(
-            memory.commitGeneratedProfile(generated, capturedRevision: capturedRevision),
+        XCTAssertEqual(
+            memory.commitGeneratedProfile(generated, capturedRevision: capturedRevision), .superseded,
             "A response captured before the user saved must not overwrite the edit"
         )
         XCTAssertEqual(memory.profile?.summary, "用户保存的画像")
 
         // An unchanged profile still accepts a successful response.
-        XCTAssertTrue(
-            memory.commitGeneratedProfile(generated, capturedRevision: memory.profileRevision)
+        XCTAssertEqual(
+            memory.commitGeneratedProfile(generated, capturedRevision: memory.profileRevision), .committed
         )
         XCTAssertEqual(memory.profile?.summary, "AI 生成的画像")
     }
@@ -142,14 +142,14 @@ final class MemoryAccountScopeTests: XCTestCase {
         let resetRevision = memory.profileRevision
         memory.reset()
         XCTAssertGreaterThan(memory.profileRevision, resetRevision)
-        XCTAssertFalse(memory.commitGeneratedProfile(generated, capturedRevision: resetRevision))
+        XCTAssertEqual(memory.commitGeneratedProfile(generated, capturedRevision: resetRevision), .superseded)
         XCTAssertNil(memory.profile, "A response from before the reset must not restore the portrait")
 
         memory.saveManual(summary: "新账号画像", likedTags: ["日常"], dislikedTags: [])
         let switchRevision = memory.profileRevision
         memory.applyAccountScope("account-other")
         XCTAssertGreaterThan(memory.profileRevision, switchRevision)
-        XCTAssertFalse(memory.commitGeneratedProfile(generated, capturedRevision: switchRevision))
+        XCTAssertEqual(memory.commitGeneratedProfile(generated, capturedRevision: switchRevision), .superseded)
         XCTAssertNil(memory.profile, "A generation started for another account must not commit here")
     }
 }

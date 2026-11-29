@@ -389,10 +389,9 @@ final class ReaderViewModel: ObservableViewModel {
         source: OfflineImageSource,
         generation: UUID
     ) -> Bool {
-        guard canCommitChapterLoad(generation) else { return false }
-        if let committedIndex = chapters.firstIndex(where: { $0.id == targetChapter.id }) {
-            currentChapterIndex = committedIndex
-        }
+        guard canCommitChapterLoad(generation),
+              let committedIndex = chapters.firstIndex(where: { $0.id == targetChapter.id }) else { return false }
+        currentChapterIndex = committedIndex
         images = loadedImages
         currentChapterTitle = title
         let clampedPage = min(max(startingPage, 0), max(0, loadedImages.count - 1))

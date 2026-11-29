@@ -210,6 +210,43 @@ final class ReaderViewModelTests: XCTestCase {
         XCTAssertEqual(committed?.pageIndex, 0)
     }
 
+    func testChapterLoadUsesUpdatedCatalogBeforeCommitting() async throws {
+        let comic = try makeComic(id: "updated-catalog-comic")
+        let current = try makeChapter(uid: "uid-current", id: "current", title: "Chapter 1", order: 1)
+        let target = try makeChapter(uid: "uid-target", id: "target", title: "Chapter 2", order: 2)
+        let inserted = try makeChapter(uid: "uid-inserted", id: "inserted", title: "Inserted", order: 3)
+        let currentImage = try makeImage(uid: "current-image", path: "/current.jpg")
+        let incomingImage = try makeImage(uid: "incoming-image", path: "/incoming.jpg")
+        defer { ReaderProgressStore.shared.clearProgress(for: comic.id) }
+
+        for targetWasRemoved in [true, false] {
+            let (requests, yields) = AsyncStream<
+                CheckedContinuation<([ChapterImage], String), Error>
+            >.makeStream()
+            var iterator = requests.makeAsyncIterator()
+            let viewModel = ReaderViewModel(
+                comic: comic,
+                initialChapters: [current, target],
+                chapterImagesFetcher: { _, _ in
+                    try await withCheckedThrowingContinuation { yields.yield($0) }
+                }
+            )
+            viewModel.chapters = [current, target]
+            viewModel.currentChapterTitle = current.title
+            viewModel.images = [currentImage]
+            let load = Task { await viewModel.goToChapter(1) }
+            let request = await iterator.next()
+            viewModel.chapters = targetWasRemoved ? [current, inserted] : [current, inserted, target]
+            request?.resume(returning: ([incomingImage], target.title))
+            yields.finish()
+            await load.value
+
+            XCTAssertEqual(viewModel.currentChapterIndex, targetWasRemoved ? 0 : 2)
+            XCTAssertEqual(viewModel.currentChapterTitle, targetWasRemoved ? current.title : target.title)
+            XCTAssertEqual(viewModel.images.map(\.uid), [targetWasRemoved ? currentImage.uid : incomingImage.uid])
+        }
+    }
+
     func testApplyUserScrollPageUpdatesIndexWithoutScrollTarget() throws {
         let comic = try makeComic(id: "scroll-comic")
         let chapter = try makeChapter(uid: "uid-s", id: "chapter-s", title: "第1话", order: 1)

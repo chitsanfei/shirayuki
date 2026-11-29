@@ -74,6 +74,18 @@ final class HomeRecommendationPaginationTests: XCTestCase {
         XCTAssertFalse(step.shouldProbeAgain)
     }
 
+    func testEmptyRankFallbackKeepsUnprobedTagPagesReachable() {
+        XCTAssertEqual(HomeViewModel.recommendedBatchLimit(
+            page: 1, maximumBatches: 24, foundComics: false, hasUnexhaustedTags: true
+        ), 2)
+        XCTAssertEqual(HomeViewModel.recommendedBatchLimit(
+            page: 2, maximumBatches: 24, foundComics: false, hasUnexhaustedTags: false
+        ), 2)
+        XCTAssertEqual(HomeViewModel.recommendedBatchLimit(
+            page: 24, maximumBatches: 24, foundComics: false, hasUnexhaustedTags: true
+        ), 24)
+    }
+
     func testDuplicateAndSeenIDsAreDroppedFromOnePage() {
         let step = HomeViewModel.recommendedBatchStep(
             fetched: [comic("1"), comic("1"), comic("2"), comic("3")],

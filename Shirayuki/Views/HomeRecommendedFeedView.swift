@@ -30,6 +30,7 @@ struct HomeRecommendedFeedView: View {
     @State private var currentComicID: String?
     @State private var commentsComicID: String?
     @State private var favoriteBusyIDs: Set<String> = []
+    @State private var favoriteMutationRevisions: [String: UInt64] = [:]
     @State private var reconciledFavoriteComicIDs: Set<String> = []
     @State private var toastMessage: String?
     @State private var pageEnteredAt = Date()
@@ -95,7 +96,7 @@ struct HomeRecommendedFeedView: View {
         }
         .onChange(of: viewModel.isLoading) { _, isLoading in
             guard !isLoading else { return }
-            if visibleComics.isEmpty,
+            if visibleComics.isEmpty || viewModel.lastLoadedPageIDs.isEmpty,
                viewModel.shouldLoadFilteredPage(for: blockedWords.currentSnapshot) {
                 Task { await viewModel.loadNextPage() }
             } else {
@@ -117,21 +118,26 @@ struct HomeRecommendedFeedView: View {
         .onDisappear {
             autoPreview.stop()
         }
-        .onChange(of: appState.userProfile?.user.id) { _, _ in
+        .onChange(of: appState.accountScope) { _, _ in
             reconciledFavoriteComicIDs.removeAll()
         }
         .task(id: favoriteReconcileKey) {
             #if DEBUG
             if HomeUITestFixtures.isEnabled || ScreenshotMockMode.isEnabled { return }
             #endif
-            guard appState.isLoggedIn,
+            guard let scope = appState.accountScope,
                   let comicID = activeComic?.id,
                   !favoriteBusyIDs.contains(comicID),
                   !reconciledFavoriteComicIDs.contains(comicID) else { return }
             try? await Task.sleep(nanoseconds: 250_000_000)
-            guard !Task.isCancelled, !favoriteBusyIDs.contains(comicID) else { return }
+            guard !Task.isCancelled,
+                  appState.accountScope == scope,
+                  !favoriteBusyIDs.contains(comicID) else { return }
+            let revision = favoriteMutationRevisions[comicID, default: 0]
             guard let detail = try? await PicaAPIService.shared.fetchComicDetail(id: comicID),
                   !Task.isCancelled,
+                  appState.accountScope == scope,
+                  favoriteMutationRevisions[comicID, default: 0] == revision,
                   !favoriteBusyIDs.contains(comicID) else { return }
             reconciledFavoriteComicIDs.insert(comicID)
             preferences.reconcileFavorite(comicID: comicID, isFavorited: detail.isFavourite)
@@ -139,7 +145,7 @@ struct HomeRecommendedFeedView: View {
     }
 
     private var favoriteReconcileKey: String {
-        "\(appState.userProfile?.user.id ?? "signedOut")|\(activeComic?.id ?? "none")"
+        "\(appState.sessionGeneration)|\(appState.accountScope?.accountID ?? "signedOut")|\(activeComic?.id ?? "none")"
     }
 
     private var previewTaskKey: String {
@@ -585,7 +591,9 @@ struct HomeRecommendedFeedView: View {
     }
 
     private func toggleFavorite(_ comic: ComicSummary) {
-        guard !favoriteBusyIDs.contains(comic.id) else { return }
+        guard let generation = appState.authenticatedSessionGeneration,
+              !favoriteBusyIDs.contains(comic.id) else { return }
+        favoriteMutationRevisions[comic.id, default: 0] &+= 1
         favoriteBusyIDs.insert(comic.id)
         interactedComicID = comic.id
         evaluatedPageIDs.insert(comic.id)
@@ -595,6 +603,7 @@ struct HomeRecommendedFeedView: View {
 
         Task { @MainActor in
             defer { favoriteBusyIDs.remove(comic.id) }
+            guard appState.authenticatedSessionGeneration == generation else { return }
             do {
                 // `comics/{id}/favourite` toggles, so the direction has to come
                 // from the server. The local set is only seeded from page 1 of
@@ -604,8 +613,10 @@ struct HomeRecommendedFeedView: View {
                 let wasFavorited = try await PicaAPIService.shared
                     .fetchComicDetail(id: comic.id)
                     .isFavourite
+                guard appState.authenticatedSessionGeneration == generation else { return }
                 preferences.reconcileFavorite(comicID: comic.id, isFavorited: wasFavorited)
-                let response = try await PicaAPIService.shared.favoriteComic(id: comic.id)
+                let response = try await PicaAPIService.shared.favoriteComic(id: comic.id, generation: generation)
+                guard appState.authenticatedSessionGeneration == generation else { return }
                 let isNowFavorited = Self.resolvedFavoriteToggleOutcome(
                     action: response.action,
                     wasFavorited: wasFavorited
@@ -619,6 +630,7 @@ struct HomeRecommendedFeedView: View {
                     showToast(localization.text("feed.unfavorited"))
                 }
             } catch {
+                guard appState.authenticatedSessionGeneration == generation else { return }
                 showToast(localization.text("feed.errorToast"))
             }
         }

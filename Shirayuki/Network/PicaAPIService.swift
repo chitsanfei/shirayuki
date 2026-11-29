@@ -8,7 +8,7 @@ actor PicaAPIService {
     private init() {}
     
     // MARK: - Auth
-    /// Authenticates an account and installs the returned token.
+    /// Authenticates an account and returns its token for the session owner to install.
     func login(username: String, password: String) async throws -> String {
         let payload = LoginPayload(email: username, password: password)
         let response: BaseResponse<LoginResponse> = try await APIClient.shared.request(
@@ -16,7 +16,6 @@ actor PicaAPIService {
             path: "auth/sign-in",
             body: payload
         )
-        await APIClient.shared.setToken(response.data.token)
         return response.data.token
     }
     
@@ -33,8 +32,10 @@ actor PicaAPIService {
     }
     
     /// Performs the account's daily check-in action.
-    func punchIn() async throws {
-        let _: BaseResponse<EmptyResponse> = try await APIClient.shared.request(.post, path: "users/punch-in")
+    func punchIn(generation: UInt64) async throws {
+        let _: BaseResponse<EmptyResponse> = try await APIClient.shared.request(
+            .post, path: "users/punch-in", expectedGeneration: generation
+        )
     }
     
     // MARK: - Categories
@@ -234,8 +235,10 @@ actor PicaAPIService {
     }
     
     /// Toggles the authenticated user's favorite state for a comic.
-    func favoriteComic(id: String) async throws -> ActionResponse {
-        let response: BaseResponse<ActionResponse> = try await APIClient.shared.request(.post, path: "comics/\(id)/favourite")
+    func favoriteComic(id: String, generation: UInt64? = nil) async throws -> ActionResponse {
+        let response: BaseResponse<ActionResponse> = try await APIClient.shared.request(
+            .post, path: "comics/\(id)/favourite", expectedGeneration: generation
+        )
         return response.data
     }
     
@@ -277,13 +280,15 @@ actor PicaAPIService {
     
     // MARK: - User
     /// Fetches the authenticated user's profile.
-    func fetchUserProfile() async throws -> UserProfileResponse {
+    func fetchUserProfile(generation: UInt64? = nil) async throws -> UserProfileResponse {
         #if DEBUG
         if ScreenshotMockMode.isEnabled {
             return ScreenshotMockFixtures.userProfile
         }
         #endif
-        let response: BaseResponse<UserProfileResponse> = try await APIClient.shared.request(.get, path: "users/profile")
+        let response: BaseResponse<UserProfileResponse> = try await APIClient.shared.request(
+            .get, path: "users/profile", expectedGeneration: generation
+        )
         return response.data
     }
     

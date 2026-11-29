@@ -700,6 +700,24 @@ nonisolated private enum AppLocalizationCatalog {
             .english: "Clears tag weights and the AI portrait. Your saved comics stay.",
             .japanese: "タグの重みと AI プロフィールを消去します。保存した漫画は残ります。"
         ],
+        "memory.tag.empty": [
+            .simplifiedChinese: "请输入标签。",
+            .traditionalChinese: "請輸入標籤。",
+            .english: "Enter a tag first.",
+            .japanese: "タグを入力してください。"
+        ],
+        "memory.tag.tooLong": [
+            .simplifiedChinese: "标签最多可输入 %d 个字符。",
+            .traditionalChinese: "標籤最多可輸入 %d 個字元。",
+            .english: "Tags can have at most %d characters.",
+            .japanese: "タグは %d 文字以内で入力してください。"
+        ],
+        "memory.tag.tooMany": [
+            .simplifiedChinese: "每个列表最多可添加 %d 个不同的标签。",
+            .traditionalChinese: "每個清單最多可新增 %d 個不同的標籤。",
+            .english: "Each list can have at most %d distinct tags.",
+            .japanese: "各リストに追加できる異なるタグは最大 %d 個です。"
+        ],
         "memory.error.config": [
             .simplifiedChinese: "请先在设置里配置模型与 API Key。",
             .traditionalChinese: "請先在設定裡設定模型與 API Key。",

@@ -7,25 +7,36 @@ import SwiftUI
 final class AppState: ObservableObject {
     static let shared = AppState()
     
-    @Published var isLoggedIn = false
+    @Published private(set) var isLoggedIn = false
     private var token: String = ""
     @Published var isLoading = false
     @Published private(set) var isRestoringSession = false
     @Published private(set) var startupState: StartupState = .loading(.preparing)
     @Published var errorMessage: String?
-    @Published var userProfile: UserProfileResponse? {
+    @Published private(set) var userProfile: UserProfileResponse? {
         didSet { applyAccountScope() }
     }
     
     private var cancellables: Set<AnyCancellable> = []
     private var sessionRecoveryTask: Task<Void, Never>?
-    private var isRecoveringSession = false
-    private enum SessionRecoveryOutcome {
-        case success
-        case invalidCredentials
-        case failed(String)
+    @Published private(set) var sessionGeneration: UInt64 = 0
+
+    var authenticatedSessionGeneration: UInt64? {
+        isLoggedIn ? sessionGeneration : nil
     }
-    
+
+    nonisolated struct AccountScope: Equatable {
+        let generation: UInt64
+        let accountID: String
+    }
+
+    var accountScope: AccountScope? {
+        guard let generation = authenticatedSessionGeneration,
+              let accountID = userProfile?.user.id.trimmingCharacters(in: .whitespacesAndNewlines),
+              !accountID.isEmpty else { return nil }
+        return AccountScope(generation: generation, accountID: accountID)
+    }
+
     private init() {
         #if DEBUG
         if NSClassFromString("XCTestCase") != nil {
@@ -74,36 +85,67 @@ final class AppState: ObservableObject {
         } else {
             self.token = ""
         }
-        self.isLoggedIn = !token.isEmpty
         isRestoringSession = !token.isEmpty || SavedLoginCredentialStore.hasRememberedCredentials
         NotificationCenter.default.publisher(for: .apiClientDidReceiveUnauthorized)
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                self?.recoverSessionAfterUnauthorized()
+            .sink { [weak self] notification in
+                guard let generation = notification.object as? UInt64 else { return }
+                self?.recoverSessionAfterUnauthorized(generation: generation)
             }
             .store(in: &cancellables)
-        Task {
-            await restoreSessionIfNeeded()
+        startRestoration()
+    }
+
+    func login(username: String, password: String) async throws {
+        sessionRecoveryTask?.cancel()
+        isRestoringSession = false
+        let generation = invalidateSession()
+        isLoading = true
+        errorMessage = nil
+        defer {
+            if sessionGeneration == generation { isLoading = false }
+        }
+
+        do {
+            try await performLogin(
+                username: username,
+                password: password,
+                generation: generation,
+                requiresVerifiedProfile: false
+            )
+            try checkSession(generation)
+            startupState = .readyAuthenticated
+        } catch {
+            guard sessionGeneration == generation else { throw CancellationError() }
+            if (error as? APIError) == .unauthorized { logout() }
+            startupState = .readyUnauthenticated
+            errorMessage = error.localizedDescription
+            throw error
         }
     }
-    
-    func login(username: String, password: String) async throws {
-        try await performLogin(
-            username: username,
-            password: password,
-            isInteractive: true,
-            isStartup: false
-        )
-    }
+
     /// Re-runs startup restoration after a recoverable failure.
     func retryStartup() {
         sessionRecoveryTask?.cancel()
+        invalidateSession()
         isRestoringSession = !token.isEmpty || SavedLoginCredentialStore.hasRememberedCredentials
-        Task {
-            await restoreSessionIfNeeded()
-        }
+        startRestoration()
     }
-    
+
+    private func startRestoration() {
+        let generation = sessionGeneration
+        Task { await restoreSessionIfNeeded(generation: generation) }
+    }
+
+    @discardableResult
+    private func invalidateSession() -> UInt64 {
+        sessionGeneration += 1
+        isLoading = false
+        isLoggedIn = false
+        userProfile = nil
+        return sessionGeneration
+    }
+
     /// Rebinds the account-private stores (memory portrait, reading signals) to
     /// the signed-in account. Signing out releases them so the next account
     /// cannot read the previous account's memory.
@@ -115,127 +157,132 @@ final class AppState: ObservableObject {
 
     func logout() {
         sessionRecoveryTask?.cancel()
-        isRecoveringSession = false
+        let generation = invalidateSession()
         isRestoringSession = false
         token = ""
-        isLoggedIn = false
-        userProfile = nil
         errorMessage = nil
         startupState = .readyUnauthenticated
         KeychainTokenStore.deleteToken()
         Task {
-            await APIClient.shared.clearToken()
+            await APIClient.shared.setToken("", generation: generation)
         }
     }
-    
+
+    func syncAccountProfile(_ profile: UserProfileResponse, generation: UInt64) {
+        guard authenticatedSessionGeneration == generation,
+              userProfile?.user.id != profile.user.id else { return }
+        userProfile = profile
+    }
+
     func loadUserProfile() async {
+        guard let generation = authenticatedSessionGeneration else { return }
         do {
-            userProfile = try await PicaAPIService.shared.fetchUserProfile()
-        } catch let error as APIError {
-            errorMessage = error.localizedDescription
+            let profile = try await PicaAPIService.shared.fetchUserProfile(generation: generation)
+            guard authenticatedSessionGeneration == generation else { return }
+            userProfile = profile
         } catch {
+            guard authenticatedSessionGeneration == generation else { return }
             errorMessage = error.localizedDescription
         }
     }
-    
-    private func restoreSessionIfNeeded() async {
+
+    private func restoreSessionIfNeeded(generation: UInt64) async {
+        guard sessionGeneration == generation else { return }
         startupState = .loading(.preparing)
         await APIClient.shared.setBaseURL(AppProxyStore.shared.selectedRule.urlString)
-        startupState = .loading(.validatingSession)
+        guard sessionGeneration == generation else { return }
 
         guard isRestoringSession else {
             startupState = .readyUnauthenticated
             return
         }
-        defer { isRestoringSession = false }
 
+        startupState = .loading(.validatingSession)
         if !token.isEmpty {
-            await APIClient.shared.setToken(token)
+            await APIClient.shared.setToken(token, generation: generation)
+            guard sessionGeneration == generation else { return }
             startupState = .loading(.loadingProfile)
             do {
-                userProfile = try await PicaAPIService.shared.fetchUserProfile()
-                errorMessage = nil
-                startupState = .readyAuthenticated
+                try await verifyProfile(generation: generation)
+                try checkSession(generation)
+                finishRestoration()
                 return
-            } catch let error as APIError {
-                if error != .unauthorized {
-                    errorMessage = Self.sanitizedStartupMessage(error)
-                    startupState = .failed(message: errorMessage ?? "startup_failed")
+            } catch {
+                guard sessionGeneration == generation else { return }
+                if (error as? APIError) != .unauthorized {
+                    failRestoration(error)
                     return
                 }
                 token = ""
-                isLoggedIn = false
-                await APIClient.shared.clearToken()
                 KeychainTokenStore.deleteToken()
-            } catch {
-                errorMessage = Self.sanitizedStartupMessage(error)
-                startupState = .failed(message: errorMessage ?? "startup_failed")
-                return
             }
         }
 
         guard SavedLoginCredentialStore.hasRememberedCredentials else {
-            startupState = .readyUnauthenticated
+            logout()
             return
         }
 
-        startupState = .loading(.restoringCredentials)
-        switch await recoverSessionFromSavedCredentials(isStartup: true) {
-        case .success:
-            startupState = .readyAuthenticated
-        case .invalidCredentials:
-            SavedLoginCredentialStore.clearSavedPassword()
-            logout()
-        case let .failed(message):
-            errorMessage = message
-            startupState = .failed(message: message)
-        }
+        let recoveryGeneration = invalidateSession()
+        await recoverSessionFromSavedCredentials(generation: recoveryGeneration, isStartup: true)
     }
 
-    private func recoverSessionAfterUnauthorized() {
+    private func recoverSessionAfterUnauthorized(generation: UInt64) {
+        guard authenticatedSessionGeneration == generation, !isRestoringSession else { return }
         sessionRecoveryTask?.cancel()
-        sessionRecoveryTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            let outcome = await self.recoverSessionFromSavedCredentials()
-            if case .success = outcome { return }
-            self.logout()
+        let recoveryGeneration = invalidateSession()
+        isRestoringSession = true
+        sessionRecoveryTask = Task {
+            await recoverSessionFromSavedCredentials(generation: recoveryGeneration, isStartup: false)
         }
     }
 
-    @discardableResult
-    private func recoverSessionFromSavedCredentials(isStartup: Bool = false) async -> SessionRecoveryOutcome {
-        guard !isRecoveringSession else { return isLoggedIn ? .success : .failed("session_recovery_in_progress") }
+    private func recoverSessionFromSavedCredentials(generation: UInt64, isStartup: Bool) async {
+        guard sessionGeneration == generation else { return }
         guard let credentials = SavedLoginCredentialStore.rememberedCredentials else {
-            return .invalidCredentials
+            logout()
+            return
         }
 
-        isRecoveringSession = true
-        defer { isRecoveringSession = false }
-
+        if isStartup { startupState = .loading(.restoringCredentials) }
         do {
-            if isStartup {
-                startupState = .loading(.restoringCredentials)
-            }
             try await performLogin(
                 username: credentials.username,
                 password: credentials.password,
-                isInteractive: false,
-                isStartup: isStartup
+                generation: generation,
+                requiresVerifiedProfile: true
             )
+            try checkSession(generation)
             SavedLoginCredentialStore.save(
                 username: credentials.username,
                 password: credentials.password,
                 rememberPassword: true
             )
-            return .success
-        } catch let error as APIError {
-            if error == .unauthorized {
-                return .invalidCredentials
-            }
-            return .failed(Self.sanitizedStartupMessage(error))
+            finishRestoration()
         } catch {
-            return .failed(Self.sanitizedStartupMessage(error))
+            guard sessionGeneration == generation else { return }
+            if (error as? APIError) == .unauthorized {
+                if isStartup { SavedLoginCredentialStore.clearSavedPassword() }
+                logout()
+            } else {
+                // Keep any recovered token so Retry can verify its identity
+                // without signing in again. Both private stores stay unbound.
+                failRestoration(error)
+            }
         }
+    }
+
+    private func finishRestoration() {
+        isRestoringSession = false
+        errorMessage = nil
+        startupState = .readyAuthenticated
+    }
+
+    private func failRestoration(_ error: Error) {
+        isRestoringSession = false
+        let message = Self.sanitizedStartupMessage(error)
+        errorMessage = message
+        startupState = .failed(message: message)
     }
 
     private static func sanitizedStartupMessage(_ error: Error) -> String {
@@ -263,52 +310,45 @@ final class AppState: ObservableObject {
     private func performLogin(
         username: String,
         password: String,
-        isInteractive: Bool,
-        isStartup: Bool
+        generation: UInt64,
+        requiresVerifiedProfile: Bool
     ) async throws {
-        if isInteractive {
-            isLoading = true
-        }
-        errorMessage = nil
-        defer {
-            if isInteractive {
-                isLoading = false
-            }
-        }
+        try checkSession(generation)
+        token = ""
+        KeychainTokenStore.deleteToken()
+        await APIClient.shared.setToken("", generation: generation)
+        try checkSession(generation)
+        let restoredToken = try await PicaAPIService.shared.login(username: username, password: password)
+        try checkSession(generation)
+        token = restoredToken
+        KeychainTokenStore.saveToken(restoredToken)
+        await APIClient.shared.setToken(restoredToken, generation: generation)
+        try checkSession(generation)
 
+        if case .loading = startupState {
+            startupState = .loading(.loadingProfile)
+        }
         do {
-            let restoredToken = try await PicaAPIService.shared.login(username: username, password: password)
-            token = restoredToken
-            isLoggedIn = true
-            KeychainTokenStore.saveToken(restoredToken)
-            await APIClient.shared.setToken(restoredToken)
-            if isStartup {
-                startupState = .loading(.loadingProfile)
-            }
-
-            do {
-                userProfile = nil
-                userProfile = try await PicaAPIService.shared.fetchUserProfile()
-            } catch let error as APIError {
-                if error == .unauthorized || isStartup {
-                    throw error
-                }
-                errorMessage = error.localizedDescription
-            } catch {
-                if isStartup {
-                    throw error
-                }
-                errorMessage = error.localizedDescription
-            }
-            if isInteractive {
-                startupState = .readyAuthenticated
-            }
-        } catch let error as APIError {
-            errorMessage = error.localizedDescription
-            throw error
+            try await verifyProfile(generation: generation)
         } catch {
+            try checkSession(generation)
+            if requiresVerifiedProfile || (error as? APIError) == .unauthorized { throw error }
+            // Preserve interactive sign-in when only the profile endpoint fails.
+            // The private stores are bound only once a profile is available.
             errorMessage = error.localizedDescription
-            throw error
+            isLoggedIn = true
         }
+    }
+
+    private func verifyProfile(generation: UInt64) async throws {
+        let profile = try await PicaAPIService.shared.fetchUserProfile(generation: generation)
+        try checkSession(generation)
+        userProfile = profile
+        isLoggedIn = true
+    }
+
+    private func checkSession(_ generation: UInt64) throws {
+        guard sessionGeneration == generation else { throw CancellationError() }
+        try Task.checkCancellation()
     }
 }

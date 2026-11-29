@@ -8,6 +8,7 @@ import UIKit
 /// content, and the direct-to-reader launch animation.
 struct HomeView: View {
     @StateObject private var viewModel = HomeViewModel()
+    @ObservedObject private var appState = AppState.shared
     @ObservedObject private var localization = AppLocalization.shared
     @ObservedObject private var preferences = FeedPreferenceStore.shared
     @EnvironmentObject private var navigation: AppNavigationCoordinator
@@ -116,6 +117,9 @@ struct HomeView: View {
         .task {
             guard viewModel.comics.isEmpty else { return }
             await viewModel.loadHome()
+        }
+        .onChange(of: appState.accountScope) { _, _ in
+            viewModel.seedPreferencesIfNeeded()
         }
         .onAppear {
             routePendingReader()
