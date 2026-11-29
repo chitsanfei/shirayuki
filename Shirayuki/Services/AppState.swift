@@ -13,7 +13,9 @@ final class AppState: ObservableObject {
     @Published private(set) var isRestoringSession = false
     @Published private(set) var startupState: StartupState = .loading(.preparing)
     @Published var errorMessage: String?
-    @Published var userProfile: UserProfileResponse?
+    @Published var userProfile: UserProfileResponse? {
+        didSet { applyAccountScope() }
+    }
     
     private var cancellables: Set<AnyCancellable> = []
     private var sessionRecoveryTask: Task<Void, Never>?
@@ -44,7 +46,9 @@ final class AppState: ObservableObject {
             self.token = "ui-test-token"
             self.isLoggedIn = true
             self.isRestoringSession = false
+            self.userProfile = HomeUITestFixtures.userProfile
             self.startupState = .readyAuthenticated
+            applyAccountScope()
             return
         }
         if ScreenshotMockMode.isEnabled {
@@ -53,6 +57,7 @@ final class AppState: ObservableObject {
             self.isRestoringSession = false
             self.userProfile = ScreenshotMockFixtures.userProfile
             self.startupState = .readyAuthenticated
+            applyAccountScope()
             return
         }
         #endif
@@ -99,6 +104,15 @@ final class AppState: ObservableObject {
         }
     }
     
+    /// Rebinds the account-private stores (memory portrait, reading signals) to
+    /// the signed-in account. Signing out releases them so the next account
+    /// cannot read the previous account's memory.
+    private func applyAccountScope() {
+        let accountID = userProfile?.user.id
+        UserMemoryStore.shared.applyAccountScope(accountID)
+        FeedPreferenceStore.shared.applyAccountScope(accountID)
+    }
+
     func logout() {
         sessionRecoveryTask?.cancel()
         isRecoveringSession = false
@@ -273,6 +287,7 @@ final class AppState: ObservableObject {
             }
 
             do {
+                userProfile = nil
                 userProfile = try await PicaAPIService.shared.fetchUserProfile()
             } catch let error as APIError {
                 if error == .unauthorized || isStartup {

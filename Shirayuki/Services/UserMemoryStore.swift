@@ -28,18 +28,23 @@ final class UserMemoryStore: ObservableObject {
     static let autoRefreshRetryInterval: TimeInterval = 60 * 60
 
     @Published private(set) var profile: StoredMemoryProfile?
+    /// Advances whenever the profile changes outside a generation, so an
+    /// in-flight generation response cannot overwrite a manual edit, a reset,
+    /// or another account's profile.
+    @Published private(set) var profileRevision: UInt64 = 0
     @Published private(set) var isGenerating = false
     @Published private(set) var lastErrorCode: String?
     @Published private(set) var lastGeneratedAt: Date?
     private var lastAutoAttemptAt: Date?
-    @Published var autoRefreshEnabled: Bool {
+    @Published var autoRefreshEnabled: Bool = false {
         didSet {
             guard autoRefreshEnabled != oldValue else { return }
-            defaults.set(autoRefreshEnabled, forKey: Self.autoRefreshKey)
+            guard let key = scopedKey(Self.autoRefreshKey) else { return }
+            defaults.set(autoRefreshEnabled, forKey: key)
         }
     }
 
-    @Published var recommendationStrength: Double {
+    @Published var recommendationStrength: Double = UserMemoryStore.defaultStrength {
         didSet {
             let clamped = min(max(recommendationStrength, 0), 1)
             if clamped != recommendationStrength {
@@ -47,28 +52,101 @@ final class UserMemoryStore: ObservableObject {
                 return
             }
             guard recommendationStrength != oldValue else { return }
-            UserDefaults.standard.set(recommendationStrength, forKey: Self.strengthKey)
+            guard let key = scopedKey(Self.strengthKey) else { return }
+            defaults.set(recommendationStrength, forKey: key)
         }
     }
 
     private let defaults: UserDefaults
+    private let preferences: FeedPreferenceStore
+    private var accountID: String?
 
-    private init(defaults: UserDefaults = .standard) {
+    init(
+        defaults: UserDefaults = .standard,
+        preferences: FeedPreferenceStore = .shared
+    ) {
         self.defaults = defaults
-        if let data = defaults.data(forKey: Self.profileKey),
+        self.preferences = preferences
+        reload()
+    }
+
+    // MARK: - Account scope
+
+    /// Memory is account-private. Every persisted value is keyed by the
+    /// signed-in account id and rebinding reloads that account's portrait, so
+    /// the next account can never read the previous account's memory. Signing
+    /// out (`nil`) releases the in-memory portrait, which also empties
+    /// `promptContext` for the Agent.
+    func applyAccountScope(_ accountID: String?) {
+        let trimmed = accountID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let next = (trimmed?.isEmpty == false) ? trimmed : nil
+        if next == self.accountID {
+            if next == nil && (profile != nil || lastErrorCode != nil || autoRefreshEnabled || recommendationStrength != Self.defaultStrength) {
+                reload()
+            }
+            return
+        }
+        self.accountID = next
+        if next != nil {
+            discardLegacyDeviceWideData()
+        }
+        reload()
+    }
+
+    /// Keys written before memory was account-scoped belong to whichever
+    /// account used the device last, so they are dropped instead of being
+    /// adopted by the next account.
+    private func discardLegacyDeviceWideData() {
+        for legacyKey in [
+            Self.profileKey,
+            Self.strengthKey,
+            Self.autoRefreshKey,
+            Self.lastGeneratedKey,
+            Self.lastAttemptKey
+        ] {
+            defaults.removeObject(forKey: legacyKey)
+            defaults.removeObject(forKey: "\(legacyKey).signedOut")
+        }
+    }
+
+    private func scopedKey(_ baseKey: String) -> String? {
+        guard let accountID else { return nil }
+        return "\(baseKey).\(accountID)"
+    }
+
+    private func reload() {
+        guard let profileKey = scopedKey(Self.profileKey),
+              let strengthKey = scopedKey(Self.strengthKey),
+              let autoRefreshKey = scopedKey(Self.autoRefreshKey),
+              let lastGeneratedKey = scopedKey(Self.lastGeneratedKey),
+              let lastAttemptKey = scopedKey(Self.lastAttemptKey) else {
+            profile = nil
+            recommendationStrength = Self.defaultStrength
+            autoRefreshEnabled = false
+            lastGeneratedAt = nil
+            lastAutoAttemptAt = nil
+            lastErrorCode = nil
+            profileRevision &+= 1
+            return
+        }
+
+        if let data = defaults.data(forKey: profileKey),
            let decoded = try? JSONDecoder().decode(StoredMemoryProfile.self, from: data) {
-            self.profile = decoded
+            profile = decoded
         } else {
-            self.profile = nil
+            profile = nil
         }
-        if defaults.object(forKey: Self.strengthKey) == nil {
-            self.recommendationStrength = Self.defaultStrength
+        if defaults.object(forKey: strengthKey) == nil {
+            recommendationStrength = Self.defaultStrength
         } else {
-            self.recommendationStrength = min(max(defaults.double(forKey: Self.strengthKey), 0), 1)
+            recommendationStrength = min(max(defaults.double(forKey: strengthKey), 0), 1)
         }
-        self.autoRefreshEnabled = defaults.bool(forKey: Self.autoRefreshKey)
-        self.lastGeneratedAt = defaults.object(forKey: Self.lastGeneratedKey) as? Date
-        self.lastAutoAttemptAt = defaults.object(forKey: Self.lastAttemptKey) as? Date
+        autoRefreshEnabled = defaults.bool(forKey: autoRefreshKey)
+        lastGeneratedAt = defaults.object(forKey: lastGeneratedKey) as? Date
+        lastAutoAttemptAt = defaults.object(forKey: lastAttemptKey) as? Date
+        lastErrorCode = nil
+        // A generation started for the previous account must not commit here.
+        profileRevision &+= 1
     }
 
     // MARK: - Derived values
@@ -94,8 +172,8 @@ final class UserMemoryStore: ObservableObject {
     /// Injected into the Agent's system prompt. The Agent may use it to tailor
     /// suggestions but must not read it back verbatim.
     var promptContext: String {
-        guard let profile, hasProfile else { return "" }
-        let learned = FeedPreferenceStore.shared.topTags(limit: 8)
+        guard accountID != nil, let profile, hasProfile else { return "" }
+        let learned = preferences.topTags(limit: 8)
             .map { "\($0.tag)(\(String(format: "%.1f", $0.weight)))" }
             .joined(separator: ", ")
         var parts: [String] = []
@@ -136,12 +214,16 @@ final class UserMemoryStore: ObservableObject {
         profile = next
         persist(next)
         lastErrorCode = nil
+        profileRevision &+= 1
     }
 
     func reset() {
         profile = nil
         lastErrorCode = nil
-        defaults.removeObject(forKey: Self.profileKey)
+        if let key = scopedKey(Self.profileKey) {
+            defaults.removeObject(forKey: key)
+        }
+        profileRevision &+= 1
     }
 
     // MARK: - LLM generation
@@ -164,6 +246,9 @@ final class UserMemoryStore: ObservableObject {
         isGenerating = true
         lastErrorCode = nil
         defer { isGenerating = false }
+        // Saving or resetting the profile while this request is in flight must
+        // win over the response, so remember which revision it was built from.
+        let capturedRevision = profileRevision
 
         let transportConfiguration = AgentLLMTransportConfiguration(
             endpoint: configuration.requestURL,
@@ -201,7 +286,7 @@ final class UserMemoryStore: ObservableObject {
 
         do {
             let envelope = try await transport.complete(request)
-            let learnedLikes = FeedPreferenceStore.shared.topLikedTags(limit: 8)
+            let learnedLikes = preferences.topLikedTags(limit: 8)
             let fallbackLikes = (profile?.likedTags.isEmpty == false ? profile?.likedTags : learnedLikes) ?? []
             guard let text = envelope.text,
                   let decoded = Self.decodeProfile(
@@ -210,22 +295,39 @@ final class UserMemoryStore: ObservableObject {
                       fallbackLikes: fallbackLikes,
                       fallbackDislikes: profile?.dislikedTags ?? []
                   ) else {
+                guard capturedRevision == profileRevision else { return }
                 lastErrorCode = "generation_failed"
                 return
             }
-            profile = decoded
-            persist(decoded)
-            lastGeneratedAt = Date()
-            if let lastGeneratedAt {
-                defaults.set(lastGeneratedAt, forKey: Self.lastGeneratedKey)
-            }
+            commitGeneratedProfile(decoded, capturedRevision: capturedRevision)
         } catch let error as OpenAITransportError {
+            guard capturedRevision == profileRevision else { return }
             lastErrorCode = error.code == .configurationRequired
                 ? "configuration_required"
                 : "generation_failed"
         } catch {
+            guard capturedRevision == profileRevision else { return }
             lastErrorCode = "generation_failed"
         }
+    }
+
+    /// Commits a generated portrait unless the user saved or reset the profile
+    /// while the request was in flight. Returns whether it was committed.
+    @discardableResult
+    func commitGeneratedProfile(
+        _ generated: StoredMemoryProfile,
+        capturedRevision: UInt64
+    ) -> Bool {
+        guard capturedRevision == profileRevision else { return false }
+        profile = generated
+        persist(generated)
+        lastGeneratedAt = Date()
+        if let lastGeneratedAt, let key = scopedKey(Self.lastGeneratedKey) {
+            defaults.set(lastGeneratedAt, forKey: key)
+        }
+        lastErrorCode = nil
+        profileRevision &+= 1
+        return true
     }
 
     /// Runs the LLM summary at most once per day when the user has opted in.
@@ -237,7 +339,7 @@ final class UserMemoryStore: ObservableObject {
     ) async {
         guard autoRefreshEnabled, !isGenerating else { return }
         guard llmSettings.configuration != nil, llmSettings.hasAPIKey else { return }
-        guard FeedPreferenceStore.shared.hasSignals else { return }
+        guard preferences.hasSignals else { return }
         let now = Date()
         if let lastGeneratedAt,
            now.timeIntervalSince(lastGeneratedAt) < Self.autoRefreshInterval {
@@ -248,7 +350,9 @@ final class UserMemoryStore: ObservableObject {
             return
         }
         lastAutoAttemptAt = now
-        defaults.set(now, forKey: Self.lastAttemptKey)
+        if let key = scopedKey(Self.lastAttemptKey) {
+            defaults.set(now, forKey: key)
+        }
         await generate(
             behaviorDigest: behaviorDigest,
             languageName: languageName,
@@ -324,7 +428,8 @@ final class UserMemoryStore: ObservableObject {
     }
 
     private func persist(_ profile: StoredMemoryProfile) {
-        guard let data = try? JSONEncoder().encode(profile) else { return }
-        defaults.set(data, forKey: Self.profileKey)
+        guard let key = scopedKey(Self.profileKey),
+              let data = try? JSONEncoder().encode(profile) else { return }
+        defaults.set(data, forKey: key)
     }
 }

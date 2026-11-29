@@ -42,6 +42,7 @@ struct MemorySettingsView: View {
         #endif
         .onAppear { loadDrafts() }
         .onChange(of: memory.profile?.updatedAt) { _, _ in loadDrafts() }
+        .onChange(of: memory.profileRevision) { _, _ in loadDrafts() }
         .onChange(of: memory.autoRefreshEnabled) { _, enabled in
             guard enabled else { return }
             Task { @MainActor in

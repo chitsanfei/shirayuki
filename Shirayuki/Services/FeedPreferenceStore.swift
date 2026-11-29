@@ -66,44 +66,105 @@ final class FeedPreferenceStore: ObservableObject {
     private static let maximumWeight: Double = 40
     private static let maximumRecents = 60
 
-    @Published private(set) var favoritedComicIDs: Set<String>
-    @Published private(set) var tagWeights: [String: Double]
-    @Published private(set) var signalCounts: [String: Int]
-    @Published private(set) var recentSignals: [FeedSignalRecord]
-    @Published var isPersonalizationEnabled: Bool {
+    @Published private(set) var favoritedComicIDs: Set<String> = []
+    @Published private(set) var tagWeights: [String: Double] = [:]
+    @Published private(set) var signalCounts: [String: Int] = [:]
+    @Published private(set) var recentSignals: [FeedSignalRecord] = []
+    @Published var isPersonalizationEnabled: Bool = true {
         didSet {
             guard isPersonalizationEnabled != oldValue else { return }
-            UserDefaults.standard.set(isPersonalizationEnabled, forKey: Self.personalizationKey)
+            guard let key = scopedKey(Self.personalizationKey) else { return }
+            defaults.set(isPersonalizationEnabled, forKey: key)
         }
     }
 
     private let defaults: UserDefaults
+    private var accountID: String?
 
-    private init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        if let data = defaults.data(forKey: Self.weightsKey),
+        reload()
+    }
+
+    // MARK: - Account scope
+
+    /// Reading signals are account-private. Rebinding reloads the signed-in
+    /// account's learned weights and favourites, and signing out (`nil`)
+    /// releases them so the next account starts from its own history.
+    func applyAccountScope(_ accountID: String?) {
+        let trimmed = accountID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let next = (trimmed?.isEmpty == false) ? trimmed : nil
+        if next == self.accountID {
+            if next == nil && (hasSignals || !signalCounts.isEmpty || !recentSignals.isEmpty || !isPersonalizationEnabled) {
+                reload()
+            }
+            return
+        }
+        self.accountID = next
+        if next != nil {
+            discardLegacyDeviceWideData()
+        }
+        reload()
+    }
+
+    /// Device-wide keys written before signals were account-scoped belong to
+    /// whichever account used the device last, so they are dropped.
+    private func discardLegacyDeviceWideData() {
+        for legacyKey in [
+            Self.weightsKey,
+            Self.favoritesKey,
+            Self.personalizationKey,
+            Self.countersKey,
+            Self.recentsKey,
+            Self.decayKey
+        ] {
+            defaults.removeObject(forKey: legacyKey)
+            defaults.removeObject(forKey: "\(legacyKey).signedOut")
+        }
+    }
+
+    private func scopedKey(_ baseKey: String) -> String? {
+        guard let accountID else { return nil }
+        return "\(baseKey).\(accountID)"
+    }
+
+    private func reload() {
+        guard let weightsKey = scopedKey(Self.weightsKey),
+              let favoritesKey = scopedKey(Self.favoritesKey),
+              let countersKey = scopedKey(Self.countersKey),
+              let recentsKey = scopedKey(Self.recentsKey),
+              let personalizationKey = scopedKey(Self.personalizationKey) else {
+            tagWeights = [:]
+            favoritedComicIDs = []
+            signalCounts = [:]
+            recentSignals = []
+            isPersonalizationEnabled = true
+            return
+        }
+
+        if let data = defaults.data(forKey: weightsKey),
            let decoded = try? JSONDecoder().decode([String: Double].self, from: data) {
-            self.tagWeights = decoded
+            tagWeights = decoded
         } else {
-            self.tagWeights = [:]
+            tagWeights = [:]
         }
-        if let ids = defaults.stringArray(forKey: Self.favoritesKey) {
-            self.favoritedComicIDs = Set(ids)
+        if let ids = defaults.stringArray(forKey: favoritesKey) {
+            favoritedComicIDs = Set(ids)
         } else {
-            self.favoritedComicIDs = []
+            favoritedComicIDs = []
         }
-        let rawCounts = defaults.dictionary(forKey: Self.countersKey) ?? [:]
-        self.signalCounts = rawCounts.compactMapValues { ($0 as? NSNumber)?.intValue }
-        if let data = defaults.data(forKey: Self.recentsKey),
+        let rawCounts = defaults.dictionary(forKey: countersKey) ?? [:]
+        signalCounts = rawCounts.compactMapValues { ($0 as? NSNumber)?.intValue }
+        if let data = defaults.data(forKey: recentsKey),
            let decoded = try? JSONDecoder().decode([FeedSignalRecord].self, from: data) {
-            self.recentSignals = decoded
+            recentSignals = decoded
         } else {
-            self.recentSignals = []
+            recentSignals = []
         }
-        if defaults.object(forKey: Self.personalizationKey) == nil {
-            self.isPersonalizationEnabled = true
+        if defaults.object(forKey: personalizationKey) == nil {
+            isPersonalizationEnabled = true
         } else {
-            self.isPersonalizationEnabled = defaults.bool(forKey: Self.personalizationKey)
+            isPersonalizationEnabled = defaults.bool(forKey: personalizationKey)
         }
         applyTimeDecay()
     }
@@ -206,6 +267,18 @@ final class FeedPreferenceStore: ObservableObject {
         record(tags: tags, weight: -1)
     }
 
+    /// Aligns the local favourite set with the server for one comic. The set is
+    /// only seeded from the first page of `users/favourite` and never pruned, so
+    /// it must not be trusted for the toggle direction until it is reconciled.
+    func reconcileFavorite(comicID: String, isFavorited: Bool) {
+        if isFavorited {
+            favoritedComicIDs.insert(comicID)
+        } else {
+            favoritedComicIDs.remove(comicID)
+        }
+        persistFavorites()
+    }
+
     /// Seeds affinity from the account's existing favorites without flooding
     /// the weights when the app is launched repeatedly.
     func seed(from favorites: [ComicSummary]) {
@@ -280,16 +353,20 @@ final class FeedPreferenceStore: ObservableObject {
         tagWeights = [:]
         signalCounts = [:]
         recentSignals = []
-        defaults.removeObject(forKey: Self.weightsKey)
-        defaults.removeObject(forKey: Self.countersKey)
-        defaults.removeObject(forKey: Self.recentsKey)
-        defaults.set(Date().timeIntervalSince1970, forKey: Self.decayKey)
+        if let key = scopedKey(Self.weightsKey) { defaults.removeObject(forKey: key) }
+        if let key = scopedKey(Self.countersKey) { defaults.removeObject(forKey: key) }
+        if let key = scopedKey(Self.recentsKey) { defaults.removeObject(forKey: key) }
+        if let key = scopedKey(Self.decayKey) {
+            defaults.set(Date().timeIntervalSince1970, forKey: key)
+        }
     }
 
     func resetAll() {
         resetLearnedSignals()
         favoritedComicIDs = []
-        defaults.removeObject(forKey: Self.favoritesKey)
+        if let key = scopedKey(Self.favoritesKey) {
+            defaults.removeObject(forKey: key)
+        }
     }
 
     // MARK: - Persistence
@@ -311,7 +388,8 @@ final class FeedPreferenceStore: ObservableObject {
 
     private func incrementCounter(_ action: FeedSignalAction) {
         signalCounts[action.rawValue, default: 0] += 1
-        defaults.set(signalCounts, forKey: Self.countersKey)
+        guard let key = scopedKey(Self.countersKey) else { return }
+        defaults.set(signalCounts, forKey: key)
     }
 
     private func appendRecent(_ action: FeedSignalAction, comic: ComicSummary) {
@@ -326,29 +404,33 @@ final class FeedPreferenceStore: ObservableObject {
         if recentSignals.count > Self.maximumRecents {
             recentSignals.removeFirst(recentSignals.count - Self.maximumRecents)
         }
+        guard let key = scopedKey(Self.recentsKey) else { return }
         if let data = try? JSONEncoder().encode(recentSignals) {
-            defaults.set(data, forKey: Self.recentsKey)
+            defaults.set(data, forKey: key)
         }
     }
 
     private func persistWeights() {
+        guard let key = scopedKey(Self.weightsKey) else { return }
         guard let data = try? JSONEncoder().encode(tagWeights) else { return }
-        defaults.set(data, forKey: Self.weightsKey)
+        defaults.set(data, forKey: key)
     }
 
     private func persistFavorites() {
-        defaults.set(Array(favoritedComicIDs), forKey: Self.favoritesKey)
+        guard let key = scopedKey(Self.favoritesKey) else { return }
+        defaults.set(Array(favoritedComicIDs), forKey: key)
     }
 
     /// Taste drifts. Weights fade with a 45-day half-life so old habits do not
     /// permanently lock the feed.
     private func applyTimeDecay() {
+        guard let decayKey = scopedKey(Self.decayKey) else { return }
         let now = Date()
-        let last = defaults.object(forKey: Self.decayKey) as? Date ?? now
+        let last = defaults.object(forKey: decayKey) as? Date ?? now
         let days = now.timeIntervalSince(last) / 86_400
         guard days > 0.5, !tagWeights.isEmpty else {
-            if defaults.object(forKey: Self.decayKey) == nil {
-                defaults.set(now, forKey: Self.decayKey)
+            if defaults.object(forKey: decayKey) == nil {
+                defaults.set(now, forKey: decayKey)
             }
             return
         }
@@ -362,6 +444,6 @@ final class FeedPreferenceStore: ObservableObject {
         }
         tagWeights = decayed
         persistWeights()
-        defaults.set(now, forKey: Self.decayKey)
+        defaults.set(now, forKey: decayKey)
     }
 }

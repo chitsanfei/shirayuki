@@ -59,7 +59,9 @@ final class ProfileViewModel: ObservableViewModel {
         var resolvedError: String?
 
         do {
-            userProfile = try await profileTask.value
+            let fetchedProfile = try await profileTask.value
+            userProfile = fetchedProfile
+            syncAppAccountScopeIfNeeded(fetchedProfile)
         } catch {
             userProfile = nil
             resolvedError = error.localizedDescription
@@ -84,7 +86,9 @@ final class ProfileViewModel: ObservableViewModel {
     
     func loadUserProfile() async {
         do {
-            userProfile = try await PicaAPIService.shared.fetchUserProfile()
+            let fetchedProfile = try await PicaAPIService.shared.fetchUserProfile()
+            userProfile = fetchedProfile
+            syncAppAccountScopeIfNeeded(fetchedProfile)
         } catch {
             handleError(error)
         }
@@ -126,7 +130,9 @@ final class ProfileViewModel: ObservableViewModel {
     func punchIn() async {
         do {
             try await PicaAPIService.shared.punchIn()
-            userProfile = try await PicaAPIService.shared.fetchUserProfile()
+            let fetchedProfile = try await PicaAPIService.shared.fetchUserProfile()
+            userProfile = fetchedProfile
+            syncAppAccountScopeIfNeeded(fetchedProfile)
         } catch {
             handleError(error)
         }
@@ -134,5 +140,13 @@ final class ProfileViewModel: ObservableViewModel {
 
     func logout() {
         AppState.shared.logout()
+    }
+
+    private func syncAppAccountScopeIfNeeded(_ profile: UserProfileResponse) {
+        guard AppState.shared.isLoggedIn,
+              AppState.shared.userProfile?.user.id != profile.user.id else {
+            return
+        }
+        AppState.shared.userProfile = profile
     }
 }
