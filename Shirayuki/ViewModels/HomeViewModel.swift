@@ -23,6 +23,14 @@ final class HomeViewModel: ObservableViewModel {
     private var loadToken = UUID()
     private var lastRecommendedTag: String?
     private let maximumRecommendedBatches = 24
+    /// Server page cursor per recommendation tag. Without this, a user with a
+    /// single eligible tag re-requests page 1 on every batch and the ID filter
+    /// then drops everything, so nothing new ever loads.
+    private var recommendedTagPages: [String: Int] = [:]
+    private var exhaustedRecommendedTags: Set<String> = []
+    /// How many server pages of one tag a single batch may walk while looking
+    /// for comics that are not on screen yet.
+    private static let maximumRecommendedPageProbes = 3
 
     init() {
         #if DEBUG
@@ -77,6 +85,8 @@ final class HomeViewModel: ObservableViewModel {
             currentPage = 1
             comics = []
             seenComicIDs = []
+            recommendedTagPages.removeAll()
+            exhaustedRecommendedTags.removeAll()
         }
 
         isLoading = true
@@ -186,31 +196,56 @@ final class HomeViewModel: ObservableViewModel {
     }
 
     /// Recommended comics come from the user's liked tags, never from the
-    /// latest stream. A random tag is sampled per batch and the results are
-    /// shuffled, so neither the first card nor the rest follows upload time.
+    /// latest stream. Distinct eligible tags are sampled per batch and the
+    /// results are shuffled, so neither the first card nor the rest follows
+    /// upload time.
     private func loadRecommendedBatch(reset: Bool) async
         -> (docs: [ComicSummary], page: Int, pages: Int) {
-        var selectedTags: [String] = []
-        let tagCount = reset ? 3 : 1
-        for _ in 0..<tagCount {
-            if let tag = randomRecommendedTag(avoiding: selectedTags.last ?? lastRecommendedTag) {
-                selectedTags.append(tag)
-            }
-        }
+        let selectedTags = Self.selectRecommendedBatchTags(
+            candidates: recommendationTags(),
+            exhaustedKeys: exhaustedRecommendedTags,
+            lastTag: lastRecommendedTag,
+            maxCount: reset ? 3 : 1
+        )
 
+        var knownIDs = seenComicIDs
         var collected: [ComicSummary] = []
         for tag in selectedTags {
-            let payload = ComicsPayload(
-                page: 1,
-                c: nil,
-                s: .ld,
-                t: tag,
-                a: nil,
-                ct: nil,
-                ca: nil
-            )
-            if let result = try? await PicaAPIService.shared.fetchComics(payload: payload) {
-                collected.append(contentsOf: result.docs)
+            let key = FeedMemoryBias.normalize(tag)
+            var page = recommendedTagPages[key] ?? 1
+            var exhaustedTag = false
+            for _ in 0..<Self.maximumRecommendedPageProbes {
+                let payload = ComicsPayload(
+                    page: page,
+                    c: nil,
+                    s: .ld,
+                    t: tag,
+                    a: nil,
+                    ct: nil,
+                    ca: nil
+                )
+                guard let result = try? await PicaAPIService.shared.fetchComics(payload: payload) else { break }
+                let step = Self.recommendedBatchStep(
+                    fetched: result.docs,
+                    resultPage: result.page,
+                    totalPages: result.pages,
+                    seenIDs: knownIDs
+                )
+                page = step.nextPage
+                if !step.fresh.isEmpty {
+                    collected.append(contentsOf: step.fresh)
+                    knownIDs.formUnion(step.fresh.map(\.id))
+                    break
+                }
+                guard step.shouldProbeAgain else {
+                    exhaustedTag = true
+                    break
+                }
+            }
+            if exhaustedTag {
+                exhaustedRecommendedTags.insert(key)
+            } else {
+                recommendedTagPages[key] = page
             }
         }
 
@@ -228,12 +263,55 @@ final class HomeViewModel: ObservableViewModel {
         return (unique.shuffled(), max(currentPage, 1), nextPage)
     }
 
-    private func randomRecommendedTag(avoiding: String?) -> String? {
-        let tags = recommendationTags()
-        guard !tags.isEmpty else { return nil }
-        let avoided = avoiding.map(FeedMemoryBias.normalize)
-        let fresh = tags.filter { FeedMemoryBias.normalize($0) != avoided }
-        return (fresh.isEmpty ? tags : fresh).randomElement()
+    /// Selects up to `maxCount` distinct non-exhausted recommendation tags for
+    /// a batch without duplicating the same single eligible tag.
+    nonisolated static func selectRecommendedBatchTags(
+        candidates: [String],
+        exhaustedKeys: Set<String>,
+        lastTag: String?,
+        maxCount: Int
+    ) -> [String] {
+        guard maxCount > 0 else { return [] }
+        var seen = Set<String>()
+        var available: [String] = []
+        for tag in candidates {
+            let key = FeedMemoryBias.normalize(tag)
+            guard !key.isEmpty,
+                  !exhaustedKeys.contains(key),
+                  seen.insert(key).inserted else { continue }
+            available.append(tag)
+        }
+        guard !available.isEmpty else { return [] }
+
+        let avoided = lastTag.map(FeedMemoryBias.normalize)
+        var nonAvoided = available.filter { FeedMemoryBias.normalize($0) != avoided }.shuffled()
+        let avoidedTags = available.filter { FeedMemoryBias.normalize($0) == avoided }
+        var pool = nonAvoided
+        pool.append(contentsOf: avoidedTags)
+        nonAvoided.removeAll(keepingCapacity: false)
+        return Array(pool.prefix(maxCount))
+    }
+
+    /// One recommendation tag page. Keeps only comics that are not already on
+    /// screen and returns the page the next batch should request for this tag,
+    /// wrapping to page 1 once the tag's last page is reached so newly uploaded
+    /// matches can still surface. ID de-duplication is preserved across batches.
+    nonisolated static func recommendedBatchStep(
+        fetched: [ComicSummary],
+        resultPage: Int,
+        totalPages: Int,
+        seenIDs: Set<String>
+    ) -> (fresh: [ComicSummary], nextPage: Int, shouldProbeAgain: Bool) {
+        var batchSeen = Set<String>()
+        let fresh = fetched.filter { comic in
+            !seenIDs.contains(comic.id) && batchSeen.insert(comic.id).inserted
+        }
+        let hasMorePages = resultPage < totalPages
+        return (
+            fresh,
+            hasMorePages ? max(resultPage, 1) + 1 : 1,
+            hasMorePages && !fetched.isEmpty
+        )
     }
 
     private func recommendationTags() -> [String] {
