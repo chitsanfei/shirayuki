@@ -451,13 +451,8 @@ final class ShirayukiUITests: XCTestCase {
         )
         attachScreenshot(app, name: "Home Recommended Full-Bleed Portrait Page 1")
 
-        // Swipe up cleanly to advance to page 2.
-        let scroll = element(app, id: "recommendedFeedScroll")
-        XCTAssertTrue(scroll.waitForExistence(timeout: 3))
-        scroll.swipeUp()
-
-        let page2 = element(app, id: "feedPage.fixture-comic-2")
-        XCTAssertTrue(page2.waitForExistence(timeout: 4))
+        // Swipe up cleanly across the paging threshold and wait for page 2 to settle.
+        advanceRecommendedFeedToPage("fixture-comic-2", in: app)
         assertRecommendedPageFitsFullScreenWithoutBleedOrOverlap(
             app: app,
             activeComicID: "fixture-comic-2",
@@ -663,23 +658,99 @@ final class ShirayukiUITests: XCTestCase {
     }
 
     @MainActor
+    private func coversViewport(_ frame: CGRect, screen: CGRect) -> Bool {
+        frame.minX <= screen.minX + 2.5
+            && frame.maxX >= screen.maxX - 2.5
+            && frame.minY <= screen.minY + 2.5
+            && frame.maxY >= screen.maxY - 2.5
+    }
+
+    @MainActor
+    private func pollFrame(
+        _ target: XCUIElement,
+        in app: XCUIApplication,
+        timeout: TimeInterval,
+        consecutiveMatchesRequired: Int = 2,
+        condition: (CGRect, CGRect, CGRect?) -> Bool
+    ) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        var previousFrame: CGRect?
+        var consecutiveCount = 0
+
+        while Date() < deadline {
+            if let liveScreen = Self.snapshotFrame(app),
+               let frame = Self.snapshotFrame(target),
+               condition(frame, liveScreen, previousFrame) {
+                consecutiveCount += 1
+                if consecutiveCount >= consecutiveMatchesRequired {
+                    return true
+                }
+                previousFrame = frame
+            } else {
+                consecutiveCount = 0
+                previousFrame = nil
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        }
+        return false
+    }
+
+    @MainActor
+    private func advanceRecommendedFeedToPage(_ comicID: String, in app: XCUIApplication) {
+        let scroll = element(app, id: "recommendedFeedScroll")
+        XCTAssertTrue(scroll.waitForExistence(timeout: 3), "Recommended feed scroll missing before swipe")
+        let targetPage = element(app, id: "feedPage.\(comicID)")
+
+        for _ in 0..<2 {
+            let appFrame = waitForValidFrame(app, timeout: 4)
+            let dragX = appFrame.width * 0.35
+            let start = app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: dragX, dy: appFrame.height * 0.64))
+            let end = app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: dragX, dy: appFrame.height * 0.06))
+            start.press(forDuration: 0.05, thenDragTo: end)
+
+            let settled = pollFrame(targetPage, in: app, timeout: 2.5, consecutiveMatchesRequired: 2) { frame, liveAppFrame, prev in
+                let inViewport = abs(frame.minY - liveAppFrame.minY) <= 2.5
+                    && abs(frame.maxY - liveAppFrame.maxY) <= 2.5
+                guard inViewport else { return false }
+                guard let prev else { return true }
+                return abs(prev.minY - frame.minY) <= 1.0
+            }
+            if settled {
+                return
+            }
+        }
+    }
+
+    @MainActor
     private func assertRecommendedPageFitsFullScreenWithoutBleedOrOverlap(
         app: XCUIApplication,
         activeComicID: String,
         neighborComicIDs: [String],
         label: String
     ) {
-        let screen = app.frame
         let feedScroll = element(app, id: "recommendedFeedScroll")
         XCTAssertTrue(feedScroll.waitForExistence(timeout: 4), "\(label): feed scroll missing")
+
+        let activePage = element(app, id: "feedPage.\(activeComicID)")
+        XCTAssertTrue(activePage.waitForExistence(timeout: 4), "\(label): active page missing")
+        _ = pollFrame(activePage, in: app, timeout: 4.0, consecutiveMatchesRequired: 2) { frame, liveScreen, prev in
+            let matchesViewport = abs(frame.minY - liveScreen.minY) <= 2.5
+                && abs(frame.maxY - liveScreen.maxY) <= 2.5
+                && coversViewport(frame, screen: liveScreen)
+            guard matchesViewport else { return false }
+            guard let prev else { return true }
+            return abs(prev.minY - frame.minY) <= 1.0 && abs(prev.width - frame.width) <= 1.0
+        }
+
+        let screen = app.frame
         let scrollFrame = feedScroll.frame
         XCTAssertEqual(scrollFrame.minX, screen.minX, accuracy: 2.5, "\(label): feed scroll minX gap")
         XCTAssertEqual(scrollFrame.minY, screen.minY, accuracy: 2.5, "\(label): feed scroll minY gap")
         XCTAssertEqual(scrollFrame.width, screen.width, accuracy: 2.5, "\(label): feed scroll width not full screen")
         XCTAssertEqual(scrollFrame.height, screen.height, accuracy: 2.5, "\(label): feed scroll height not full screen")
 
-        let activePage = element(app, id: "feedPage.\(activeComicID)")
-        XCTAssertTrue(activePage.waitForExistence(timeout: 4), "\(label): active page missing")
         let pageFrame = activePage.frame
         XCTAssertLessThanOrEqual(pageFrame.minX, screen.minX + 2.5, "\(label): page leading edge inset")
         XCTAssertGreaterThanOrEqual(pageFrame.maxX, screen.maxX - 2.5, "\(label): page trailing edge inset")
@@ -688,6 +759,9 @@ final class ShirayukiUITests: XCTestCase {
 
         let previewMedia = element(app, id: "feedPreviewMedia")
         XCTAssertTrue(previewMedia.waitForExistence(timeout: 4), "\(label): preview media missing")
+        _ = pollFrame(previewMedia, in: app, timeout: 2.0, consecutiveMatchesRequired: 1) { frame, liveScreen, _ in
+            coversViewport(frame, screen: liveScreen)
+        }
         let previewFrame = previewMedia.frame
         XCTAssertLessThanOrEqual(previewFrame.minX, screen.minX + 2.5, "\(label): preview leading edge inset")
         XCTAssertGreaterThanOrEqual(previewFrame.maxX, screen.maxX - 2.5, "\(label): preview trailing edge inset")
