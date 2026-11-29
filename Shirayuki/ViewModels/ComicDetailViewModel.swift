@@ -24,20 +24,47 @@ final class ComicDetailViewModel: ObservableViewModel {
     @Published var offlineRecord: OfflineComicRecord?
     
     let comicId: String
+    private let appState: AppState
+    private let preferences: FeedPreferenceStore
+    private let likeAction: @Sendable (String, UInt64) async throws -> ActionResponse
+    private let favoriteAction: @Sendable (String, UInt64) async throws -> ActionResponse
     private var downloadTask: Task<Void, Never>?
     private var downloadJobID: String?
     
-    init(comicId: String) {
+    init(
+        comicId: String,
+        appState: AppState = .shared,
+        preferences: FeedPreferenceStore = .shared,
+        likeAction: @escaping @Sendable (String, UInt64) async throws -> ActionResponse = { id, generation in
+            try await PicaAPIService.shared.likeComic(id: id, generation: generation)
+        },
+        favoriteAction: @escaping @Sendable (String, UInt64) async throws -> ActionResponse = { id, generation in
+            try await PicaAPIService.shared.favoriteComic(id: id, generation: generation)
+        }
+    ) {
         self.comicId = comicId
+        self.appState = appState
+        self.preferences = preferences
+        self.likeAction = likeAction
+        self.favoriteAction = favoriteAction
     }
     
     func loadDetail() async {
+        let capturedGeneration = appState.isLoggedIn ? appState.sessionGeneration : nil
         isLoading = true
         errorMessage = nil
         readProgress = ReaderProgressStore.shared.progress(for: comicId)
-        defer { isLoading = false }
+        defer {
+            if capturedGeneration == nil || appState.sessionGeneration == capturedGeneration {
+                isLoading = false
+            }
+        }
         do {
-            let detail = try await PicaAPIService.shared.fetchComicDetail(id: comicId)
+            let detail = try await PicaAPIService.shared.fetchComicDetail(
+                id: comicId,
+                generation: capturedGeneration
+            )
+            guard capturedGeneration == nil || appState.sessionGeneration == capturedGeneration else { return }
             comic = detail
             isLiked = detail.isLiked
             isFavorited = detail.isFavourite
@@ -47,19 +74,25 @@ final class ComicDetailViewModel: ObservableViewModel {
 
             do {
                 let chaptersResult = try await chaptersTask
+                guard capturedGeneration == nil || appState.sessionGeneration == capturedGeneration else { return }
                 chapters = chaptersResult.sorted { $0.order < $1.order }
             } catch {
+                guard capturedGeneration == nil || appState.sessionGeneration == capturedGeneration else { return }
                 chapters = []
                 handleError(error)
             }
 
             do {
-                recommendations = try await recommendTask
+                let recs = try await recommendTask
+                guard capturedGeneration == nil || appState.sessionGeneration == capturedGeneration else { return }
+                recommendations = recs
             } catch {
+                guard capturedGeneration == nil || appState.sessionGeneration == capturedGeneration else { return }
                 recommendations = []
             }
             await refreshOfflineRecord()
         } catch {
+            guard capturedGeneration == nil || appState.sessionGeneration == capturedGeneration else { return }
             comic = nil
             chapters = []
             recommendations = []
@@ -76,31 +109,45 @@ final class ComicDetailViewModel: ObservableViewModel {
     }
     
     func toggleLike() async {
+        guard appState.isLoggedIn else { return }
+        let capturedGeneration = appState.sessionGeneration
+        let capturedScope = appState.accountScope
         do {
-            _ = try await PicaAPIService.shared.likeComic(id: comicId)
+            _ = try await likeAction(comicId, capturedGeneration)
+            guard appState.isCurrentAuthenticatedSession(capturedGeneration),
+                  appState.accountScope == capturedScope else { return }
             isLiked.toggle()
             let tags = memoryTags
-            FeedPreferenceStore.shared.recordTagSignal(
+            preferences.recordTagSignal(
                 .like,
                 tags: tags,
                 weight: isLiked ? 2 : -0.6,
                 count: isLiked
             )
         } catch {
+            guard appState.isCurrentAuthenticatedSession(capturedGeneration),
+                  appState.accountScope == capturedScope else { return }
             handleError(error)
         }
     }
 
     func toggleFavorite() async {
+        guard appState.isLoggedIn else { return }
+        let capturedGeneration = appState.sessionGeneration
+        let capturedScope = appState.accountScope
         do {
-            _ = try await PicaAPIService.shared.favoriteComic(id: comicId)
+            _ = try await favoriteAction(comicId, capturedGeneration)
+            guard appState.isCurrentAuthenticatedSession(capturedGeneration),
+                  appState.accountScope == capturedScope else { return }
             isFavorited.toggle()
             if isFavorited {
-                FeedPreferenceStore.shared.markFavorite(comicID: comicId, tags: memoryTags)
+                preferences.markFavorite(comicID: comicId, tags: memoryTags)
             } else {
-                FeedPreferenceStore.shared.markUnfavorite(comicID: comicId, tags: memoryTags)
+                preferences.markUnfavorite(comicID: comicId, tags: memoryTags)
             }
         } catch {
+            guard appState.isCurrentAuthenticatedSession(capturedGeneration),
+                  appState.accountScope == capturedScope else { return }
             handleError(error)
         }
     }

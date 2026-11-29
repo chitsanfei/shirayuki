@@ -80,6 +80,7 @@ final class FeedPreferenceStore: ObservableObject {
 
     private let defaults: UserDefaults
     private var accountID: String?
+    private var locallyUnfavoritedComicIDs: Set<String> = []
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -129,6 +130,7 @@ final class FeedPreferenceStore: ObservableObject {
     }
 
     private func reload() {
+        locallyUnfavoritedComicIDs.removeAll()
         guard let weightsKey = scopedKey(Self.weightsKey),
               let favoritesKey = scopedKey(Self.favoritesKey),
               let countersKey = scopedKey(Self.countersKey),
@@ -215,10 +217,12 @@ final class FeedPreferenceStore: ObservableObject {
         case .open:
             record(tags: comic.tags + comic.categories, weight: 1.4)
         case .favorite:
+            locallyUnfavoritedComicIDs.remove(comic.id)
             favoritedComicIDs.insert(comic.id)
             persistFavorites()
             record(tags: comic.tags + comic.categories, weight: 3)
         case .unfavorite:
+            locallyUnfavoritedComicIDs.insert(comic.id)
             favoritedComicIDs.remove(comic.id)
             persistFavorites()
             record(tags: comic.tags + comic.categories, weight: -1)
@@ -255,6 +259,7 @@ final class FeedPreferenceStore: ObservableObject {
     /// Mirrors a favorite mutation made outside the feed (for example the
     /// detail screen) without needing a full `ComicSummary`.
     func markFavorite(comicID: String, tags: [String]) {
+        locallyUnfavoritedComicIDs.remove(comicID)
         favoritedComicIDs.insert(comicID)
         persistFavorites()
         record(tags: tags, weight: 3)
@@ -262,6 +267,7 @@ final class FeedPreferenceStore: ObservableObject {
     }
 
     func markUnfavorite(comicID: String, tags: [String]) {
+        locallyUnfavoritedComicIDs.insert(comicID)
         favoritedComicIDs.remove(comicID)
         persistFavorites()
         record(tags: tags, weight: -1)
@@ -272,18 +278,24 @@ final class FeedPreferenceStore: ObservableObject {
     /// it must not be trusted for the toggle direction until it is reconciled.
     func reconcileFavorite(comicID: String, isFavorited: Bool) {
         if isFavorited {
+            locallyUnfavoritedComicIDs.remove(comicID)
             favoritedComicIDs.insert(comicID)
         } else {
+            locallyUnfavoritedComicIDs.insert(comicID)
             favoritedComicIDs.remove(comicID)
         }
         persistFavorites()
     }
 
     /// Seeds affinity from the account's existing favorites without flooding
-    /// the weights when the app is launched repeatedly.
+    /// the weights when the app is launched repeatedly or reviving items the
+    /// user explicitly unfavorited before the seed finished.
     func seed(from favorites: [ComicSummary]) {
-        guard favorites.contains(where: { !favoritedComicIDs.contains($0.id) }) else { return }
-        for comic in favorites where !favoritedComicIDs.contains(comic.id) {
+        let eligible = favorites.filter {
+            !favoritedComicIDs.contains($0.id) && !locallyUnfavoritedComicIDs.contains($0.id)
+        }
+        guard !eligible.isEmpty else { return }
+        for comic in eligible {
             favoritedComicIDs.insert(comic.id)
             record(tags: comic.tags + comic.categories, weight: 2)
         }
@@ -364,6 +376,7 @@ final class FeedPreferenceStore: ObservableObject {
     func resetAll() {
         resetLearnedSignals()
         favoritedComicIDs = []
+        locallyUnfavoritedComicIDs.removeAll()
         if let key = scopedKey(Self.favoritesKey) {
             defaults.removeObject(forKey: key)
         }

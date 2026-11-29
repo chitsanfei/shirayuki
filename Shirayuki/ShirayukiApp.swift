@@ -74,6 +74,7 @@ struct ShirayukiApp: App {
             blockedWords: blockedWords,
             pageContent: agentPageContent,
             sessionIsLoggedIn: { appState.isLoggedIn },
+            sessionGenerationProvider: { appState.sessionGeneration },
             llmConfiguration: { llmSettings.configuration },
             llmHasAPIKey: { llmSettings.hasAPIKey },
             riskAuthorizationEnabled: { llmSettings.riskAuthorizationEnabled }

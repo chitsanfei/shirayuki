@@ -95,8 +95,7 @@ struct HomeRecommendedFeedView: View {
         }
         .onChange(of: viewModel.isLoading) { _, isLoading in
             guard !isLoading else { return }
-            if visibleComics.isEmpty,
-               viewModel.shouldLoadFilteredPage(for: blockedWords.currentSnapshot) {
+            if viewModel.shouldLoadFilteredPage(for: blockedWords.currentSnapshot) {
                 Task { await viewModel.loadNextPage() }
             } else {
                 loadMoreIfNeeded()
@@ -670,23 +669,25 @@ nonisolated enum FavoriteToggleOutcome: Equatable, Sendable {
 final class FeedFavoriteController: ObservableObject {
     private let appState: AppState
     private let preferences: FeedPreferenceStore
-    private let detailFetcher: @Sendable (String) async throws -> ComicDetail
-    private let favoriteToggler: @Sendable (String) async throws -> ActionResponse
+    private let detailFetcher: @Sendable (String, UInt64) async throws -> ComicDetail
+    private let favoriteToggler: @Sendable (String, UInt64) async throws -> ActionResponse
 
     @Published private var busySessionsByComicID: [String: UInt64] = [:]
     private(set) var reconciledComicIDs: Set<String> = []
     private var mutationRevisions: [String: UInt64] = [:]
     private var trackedSessionGeneration: UInt64?
-    private var sessionCancellable: AnyCancellable?
+    private var trackedAccountID: String?
+    private var recoveryTasks: [String: Task<Void, Never>] = [:]
+    private var cancellables: Set<AnyCancellable> = []
 
     init(
         appState: AppState = .shared,
         preferences: FeedPreferenceStore = .shared,
-        detailFetcher: @escaping @Sendable (String) async throws -> ComicDetail = { id in
-            try await PicaAPIService.shared.fetchComicDetail(id: id)
+        detailFetcher: @escaping @Sendable (String, UInt64) async throws -> ComicDetail = { id, generation in
+            try await PicaAPIService.shared.fetchComicDetail(id: id, generation: generation)
         },
-        favoriteToggler: @escaping @Sendable (String) async throws -> ActionResponse = { id in
-            try await PicaAPIService.shared.favoriteComic(id: id)
+        favoriteToggler: @escaping @Sendable (String, UInt64) async throws -> ActionResponse = { id, generation in
+            try await PicaAPIService.shared.favoriteComic(id: id, generation: generation)
         }
     ) {
         self.appState = appState
@@ -694,29 +695,60 @@ final class FeedFavoriteController: ObservableObject {
         self.detailFetcher = detailFetcher
         self.favoriteToggler = favoriteToggler
         self.trackedSessionGeneration = appState.isLoggedIn ? appState.sessionGeneration : nil
-        self.sessionCancellable = appState.$sessionGeneration
+        self.trackedAccountID = Self.normalizedAccountID(for: appState)
+        appState.$sessionGeneration
             .dropFirst()
             .sink { [weak self] _ in
                 Task { @MainActor [weak self] in
                     self?.syncSessionIfNeeded()
                 }
             }
+            .store(in: &cancellables)
+        appState.$userProfile
+            .dropFirst()
+            .sink { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.syncSessionIfNeeded()
+                }
+            }
+            .store(in: &cancellables)
     }
 
     nonisolated deinit {}
 
+    private static func normalizedAccountID(for appState: AppState) -> String? {
+        let trimmed = appState.userProfile?.user.id.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (trimmed?.isEmpty == false) ? trimmed : nil
+    }
+
     func syncSessionIfNeeded() {
-        let current = appState.isLoggedIn ? appState.sessionGeneration : nil
-        guard trackedSessionGeneration != current else { return }
-        trackedSessionGeneration = current
-        reconciledComicIDs.removeAll()
-        busySessionsByComicID.removeAll()
-        mutationRevisions.removeAll()
+        let currentSession = appState.isLoggedIn ? appState.sessionGeneration : nil
+        let currentAccountID = Self.normalizedAccountID(for: appState)
+        if trackedSessionGeneration != currentSession {
+            trackedSessionGeneration = currentSession
+            trackedAccountID = currentAccountID
+            recoveryTasks.values.forEach { $0.cancel() }
+            recoveryTasks.removeAll()
+            reconciledComicIDs.removeAll()
+            busySessionsByComicID.removeAll()
+            mutationRevisions.removeAll()
+        } else if trackedAccountID != currentAccountID {
+            trackedAccountID = currentAccountID
+            recoveryTasks.values.forEach { $0.cancel() }
+            recoveryTasks.removeAll()
+            reconciledComicIDs.removeAll()
+        }
     }
 
     func isBusy(_ comicID: String) -> Bool {
         appState.isLoggedIn && busySessionsByComicID[comicID] == appState.sessionGeneration
     }
+
+    #if DEBUG
+    func waitForPendingRecoveryForTesting(comicID: String) async {
+        await recoveryTasks[comicID]?.value
+    }
+    #endif
 
     @discardableResult
     func reconcileIfNeeded(
@@ -726,7 +758,7 @@ final class FeedFavoriteController: ObservableObject {
         syncSessionIfNeeded()
         guard appState.isLoggedIn else { return false }
         let capturedSession = appState.sessionGeneration
-        let capturedAccountID = appState.userProfile?.user.id
+        let capturedAccountID = Self.normalizedAccountID(for: appState)
         guard !isBusy(comicID), !reconciledComicIDs.contains(comicID) else { return false }
         let capturedRevision = mutationRevisions[comicID, default: 0]
 
@@ -735,16 +767,16 @@ final class FeedFavoriteController: ObservableObject {
         }
         guard !Task.isCancelled,
               appState.isCurrentAuthenticatedSession(capturedSession),
-              capturedAccountID == nil || appState.userProfile?.user.id == capturedAccountID,
+              Self.normalizedAccountID(for: appState) == capturedAccountID,
               !isBusy(comicID),
               mutationRevisions[comicID, default: 0] == capturedRevision else {
             return false
         }
 
-        guard let detail = try? await detailFetcher(comicID),
+        guard let detail = try? await detailFetcher(comicID, capturedSession),
               !Task.isCancelled,
               appState.isCurrentAuthenticatedSession(capturedSession),
-              capturedAccountID == nil || appState.userProfile?.user.id == capturedAccountID,
+              Self.normalizedAccountID(for: appState) == capturedAccountID,
               !isBusy(comicID),
               mutationRevisions[comicID, default: 0] == capturedRevision else {
             return false
@@ -762,6 +794,8 @@ final class FeedFavoriteController: ObservableObject {
         let capturedSession = appState.sessionGeneration
         guard !isBusy(comic.id) else { return .discarded }
 
+        recoveryTasks[comic.id]?.cancel()
+        recoveryTasks.removeValue(forKey: comic.id)
         busySessionsByComicID[comic.id] = capturedSession
         mutationRevisions[comic.id, default: 0] &+= 1
         defer {
@@ -776,13 +810,13 @@ final class FeedFavoriteController: ObservableObject {
             // `users/favourite` and never pruned, which made the app send the
             // opposite toggle, record the opposite signal, and show a heart
             // that disagreed with the server.
-            let wasFavorited = try await detailFetcher(comic.id).isFavourite
+            let wasFavorited = try await detailFetcher(comic.id, capturedSession).isFavourite
             guard appState.isCurrentAuthenticatedSession(capturedSession) else {
                 return .discarded
             }
             preferences.reconcileFavorite(comicID: comic.id, isFavorited: wasFavorited)
 
-            let response = try await favoriteToggler(comic.id)
+            let response = try await favoriteToggler(comic.id, capturedSession)
             guard appState.isCurrentAuthenticatedSession(capturedSession) else {
                 return .discarded
             }
@@ -801,6 +835,19 @@ final class FeedFavoriteController: ObservableObject {
         } catch {
             guard appState.isCurrentAuthenticatedSession(capturedSession) else {
                 return .discarded
+            }
+            reconciledComicIDs.remove(comic.id)
+            if busySessionsByComicID[comic.id] == capturedSession {
+                busySessionsByComicID.removeValue(forKey: comic.id)
+            }
+            let comicID = comic.id
+            recoveryTasks[comicID]?.cancel()
+            recoveryTasks[comicID] = Task { @MainActor [weak self] in
+                guard let self else { return }
+                _ = await self.reconcileIfNeeded(comicID: comicID, debounceNanoseconds: 0)
+                if !Task.isCancelled {
+                    self.recoveryTasks.removeValue(forKey: comicID)
+                }
             }
             return .failed
         }
