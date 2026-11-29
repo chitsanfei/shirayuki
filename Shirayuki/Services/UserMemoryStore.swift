@@ -97,8 +97,15 @@ final class UserMemoryStore: ObservableObject {
         let trimmed = accountID?.trimmingCharacters(in: .whitespacesAndNewlines)
         let next = (trimmed?.isEmpty == false) ? trimmed : nil
         if next == self.accountID {
-            if next == nil && (profile != nil || lastErrorCode != nil || autoRefreshEnabled || recommendationStrength != Self.defaultStrength) {
-                reload()
+            if next == nil {
+                // Signing out with no account ever bound still has to detach a
+                // generation that started in that state, or its late response
+                // would be committed and stay readable through `profile`.
+                activeGenerationID = nil
+                isGenerating = false
+                if profile != nil || lastErrorCode != nil || autoRefreshEnabled || recommendationStrength != Self.defaultStrength {
+                    reload()
+                }
             }
             return
         }

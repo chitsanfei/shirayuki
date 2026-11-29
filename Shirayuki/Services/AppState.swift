@@ -359,9 +359,8 @@ final class AppState: ObservableObject {
         startupState = .loading(.preparing)
         await prepareStartupClient()
         guard activeStartupRestoreID == restoreID else {
-            if activeLoginAttemptID == nil, case .loading = startupState {
-                startupState = (isLoggedIn && !token.isEmpty) ? .readyAuthenticated : .readyUnauthenticated
-            }
+            // A replacement restore owns `startupState`; writing a terminal
+            // state here would overwrite its `.loading` with a stale result.
             return
         }
         startupState = .loading(.validatingSession)
@@ -389,11 +388,13 @@ final class AppState: ObservableObject {
             do {
                 let fetched = try Self.validatedFetchedProfile(await fetchProfileRequest(generation))
                 guard commitFetchedUserProfile(fetched, forSessionGeneration: generation) else { return }
+                guard activeStartupRestoreID == restoreID else { return }
                 errorMessage = nil
                 startupState = .readyAuthenticated
                 return
             } catch let error as APIError {
                 guard sessionGeneration == generation else { return }
+                guard activeStartupRestoreID == restoreID else { return }
                 if error != .unauthorized {
                     errorMessage = Self.sanitizedStartupMessage(error)
                     startupState = .failed(message: errorMessage ?? "startup_failed")
@@ -483,6 +484,7 @@ final class AppState: ObservableObject {
         isRecoveringSession = true
         defer { isRecoveringSession = false }
 
+        let sessionBeforeLogin = sessionGeneration
         do {
             if isStartup {
                 startupState = .loading(.restoringCredentials)
@@ -493,6 +495,14 @@ final class AppState: ObservableObject {
                 isInteractive: false,
                 isStartup: isStartup
             )
+            // `performLogin` can return normally after the user signed out or a
+            // newer login took over (rejected profile commit / cancelled fetch).
+            // Re-persisting the password then would revive a session nobody owns.
+            guard isLoggedIn,
+                  !token.isEmpty,
+                  sessionGeneration != sessionBeforeLogin else {
+                return .cancelled
+            }
             persistSavedCredentials(credentials.username, credentials.password)
             return .success
         } catch is CancellationError {

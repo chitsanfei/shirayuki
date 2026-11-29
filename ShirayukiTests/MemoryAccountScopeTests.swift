@@ -669,7 +669,7 @@ final class MemoryAccountScopeTests: XCTestCase {
         }
         let counter = LoginAttemptCounter()
 
-        await withSuspendedCallGate { (loginGate: SuspendedCallGate<String, String>) in
+        try await withSuspendedCallGate { (loginGate: SuspendedCallGate<String, String>) in
             let appState = AppState(
                 forTestingWithInitialToken: "token-a",
                 memoryStore: memory,
@@ -703,6 +703,7 @@ final class MemoryAccountScopeTests: XCTestCase {
             XCTAssertEqual(recoveryLoginCount, 1)
 
             // While A's recovery fails, interactive B replaces the session; A's failure must not log out B.
+            let generationBeforeB = appState.sessionGeneration
             let manualBTask = Task { try await appState.login(username: "manual-b", password: "pw") }
             guard let manualBCall = await loginGate.nextCall(description: "interactive B login") else {
                 recoveryLogin.continuation.resume(throwing: APIError.unauthorized)
@@ -710,12 +711,21 @@ final class MemoryAccountScopeTests: XCTestCase {
                 return
             }
             manualBCall.continuation.resume(returning: "token-manual-b")
-            try? await manualBTask.value
+            // B's login must actually succeed; otherwise the test would prove
+            // nothing about A's failure sparing B.
+            try await manualBTask.value
+            let generationAfterB = appState.sessionGeneration
+            XCTAssertNotEqual(generationAfterB, generationBeforeB, "Interactive B must own a newer session")
             XCTAssertTrue(appState.isLoggedIn)
 
             recoveryLogin.continuation.resume(throwing: APIError.unauthorized)
             await appState.waitForPendingSessionRecoveryForTesting()
             XCTAssertTrue(appState.isLoggedIn, "Failed recovery from session A must not log out replacement session B")
+            XCTAssertEqual(
+                appState.sessionGeneration,
+                generationAfterB,
+                "Session B must still be the current generation after A's recovery fails"
+            )
         }
     }
 
@@ -811,6 +821,7 @@ final class MemoryAccountScopeTests: XCTestCase {
         try await appState.login(username: "account-b", password: "pw")
         await waitUntil(description: "ProfileViewModel reloads for replacement session") {
             profileVM.userProfile?.user.id == "account-gen-\(appState.sessionGeneration)"
+                && profileVM.favorites.map(\.id) == ["fav-\(appState.sessionGeneration)"]
         }
         XCTAssertEqual(profileVM.favorites.map(\.id), ["fav-\(appState.sessionGeneration)"])
     }

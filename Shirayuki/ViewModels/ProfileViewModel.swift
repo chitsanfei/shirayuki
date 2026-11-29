@@ -18,6 +18,8 @@ final class ProfileViewModel: ObservableViewModel {
     private let punchInAction: @Sendable (UInt64) async throws -> Void
     private var observedSessionGeneration: UInt64
     private var lastLoadedSessionGeneration: UInt64?
+    /// Generation of the automatic load currently in flight, if any.
+    private var inFlightSessionGeneration: UInt64?
     private var hasRequestedInitialLoad = false
     private var sessionCancellable: AnyCancellable?
 
@@ -75,7 +77,9 @@ final class ProfileViewModel: ObservableViewModel {
         hasRequestedInitialLoad = true
         guard appState.isLoggedIn else { return }
         let generation = appState.sessionGeneration
-        guard userProfile == nil, lastLoadedSessionGeneration != generation else { return }
+        guard userProfile == nil,
+              lastLoadedSessionGeneration != generation,
+              inFlightSessionGeneration != generation else { return }
         await loadProfile()
     }
     
@@ -107,7 +111,7 @@ final class ProfileViewModel: ObservableViewModel {
         guard appState.isLoggedIn else { return }
         let sessionGeneration = appState.sessionGeneration
         hasRequestedInitialLoad = true
-        lastLoadedSessionGeneration = sessionGeneration
+        inFlightSessionGeneration = sessionGeneration
         isLoading = true
         errorMessage = nil
         defer {
@@ -155,6 +159,12 @@ final class ProfileViewModel: ObservableViewModel {
         }
 
         guard appState.isCurrentAuthenticatedSession(sessionGeneration) else { return }
+        if inFlightSessionGeneration == sessionGeneration {
+            inFlightSessionGeneration = nil
+            // Only a successful load may block later automatic attempts; a
+            // failure leaves `userProfile` nil so reopening the tab retries.
+            lastLoadedSessionGeneration = userProfile == nil ? nil : sessionGeneration
+        }
         errorMessage = resolvedError
     }
     

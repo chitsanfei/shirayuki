@@ -75,6 +75,9 @@ struct MemorySettingsView: View {
         .onDisappear {
             toastDismissTask?.cancel()
             toastDismissTask = nil
+            // The cancelled task can no longer clear the message, so a retained
+            // view would re-show a toast with no timer to dismiss it.
+            toastMessage = nil
         }
         .agentPageContext(
             .nonSettingsSheet(parent: .tab(AppTab.profile.rawValue), kind: "memory")

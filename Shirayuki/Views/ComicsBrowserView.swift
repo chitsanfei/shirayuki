@@ -15,6 +15,11 @@ enum ComicsBrowserSource: Hashable, Identifiable, Sendable {
         }
     }
     
+    var isFavorites: Bool {
+        if case .favorites = self { return true }
+        return false
+    }
+
     var title: String {
         switch self {
         case .category(let name):
@@ -88,7 +93,14 @@ final class ComicsBrowserViewModel: ObservableViewModel {
         isLoading = true
         errorMessage = nil
         defer {
-            if appState.sessionGeneration == capturedSession {
+            // Categories are public, so a session change must not leave
+            // `isLoading` stuck and block later pagination. Favorites still
+            // belong to the captured session only.
+            if source.isFavorites {
+                if appState.sessionGeneration == capturedSession {
+                    isLoading = false
+                }
+            } else {
                 isLoading = false
             }
         }

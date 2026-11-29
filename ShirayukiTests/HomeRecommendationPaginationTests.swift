@@ -242,7 +242,23 @@ final class HomeRecommendationPaginationTests: XCTestCase {
                 pages: 5,
                 total: 100
             ))
-            await refreshTask.value
+            // Bound the wait: if a regression makes the probe loop ask for yet
+            // another page, the gate would suspend it forever.
+            let refreshSettled = await withTaskGroup(of: Bool.self) { group -> Bool in
+                group.addTask {
+                    await refreshTask.value
+                    return true
+                }
+                group.addTask {
+                    try? await Task.sleep(nanoseconds: 3_000_000_000)
+                    return false
+                }
+                let winner = await group.next() ?? false
+                group.cancelAll()
+                return winner
+            }
+            if !refreshSettled { refreshTask.cancel() }
+            XCTAssertTrue(refreshSettled, "Refresh must finish without waiting on an unexpected extra page")
 
             XCTAssertEqual(viewModel.comics.map(\.id), ["fresh-1"])
             XCTAssertEqual(viewModel.recommendedCursorForTesting(tag: "治愈"), 2)
@@ -440,34 +456,44 @@ final class HomeRecommendationPaginationTests: XCTestCase {
         memory.applyAccountScope("account-4tags")
         memory.saveManual(summary: "4 tags", likedTags: ["t1", "t2", "t3", "t4"], dislikedTags: [])
 
+        actor FetchedTagCounter {
+            private var seen: Set<String> = []
+            func record(_ tag: String) -> Int {
+                seen.insert(tag)
+                return seen.count
+            }
+        }
+        let fetchedTags = FetchedTagCounter()
+
         let viewModel = HomeViewModel(
             preferenceStore: feed,
             memoryStore: memory,
             comicsFetcher: { payload in
-                if payload.t == "t4" {
-                    return ComicsList(
-                        docs: [ComicSummary(id: "found-in-fourth-tag", title: "Fourth Tag Comic")],
-                        limit: 20,
-                        page: 1,
-                        pages: 2,
-                        total: 2
-                    )
+                // Tags are shuffled, so key the stub off how many distinct tags
+                // were probed: the first three are empty, the fourth has a hit.
+                let probed = await fetchedTags.record(payload.t ?? "")
+                guard probed > 3 else {
+                    return ComicsList(docs: [], limit: 20, page: 1, pages: 1, total: 0)
                 }
-                // First 3 sampled tags are completely empty on their single page.
-                return ComicsList(docs: [], limit: 20, page: 1, pages: 1, total: 0)
+                return ComicsList(
+                    docs: [ComicSummary(id: "found-in-fourth-tag", title: "Fourth Tag Comic")],
+                    limit: 20,
+                    page: 1,
+                    pages: 2,
+                    total: 2
+                )
             },
             rankFetcher: { _ in ComicsList(docs: [], limit: 20, page: 1, pages: 1, total: 0) }
         )
 
         // Batch 1 hits 3 empty tags, leaving the 4th eligible tag unprobed.
         await viewModel.loadComics(reset: true)
-        if viewModel.comics.isEmpty {
-            XCTAssertTrue(
-                viewModel.shouldLoadFilteredPage(for: BlockedWordSnapshot(revision: 0, rules: [])),
-                "Empty initial batch must trigger continuation while the 4th tag remains"
-            )
-            await viewModel.loadNextPage()
-        }
+        XCTAssertTrue(viewModel.comics.isEmpty, "First batch must be empty so continuation is actually exercised")
+        XCTAssertTrue(
+            viewModel.shouldLoadFilteredPage(for: BlockedWordSnapshot(revision: 0, rules: [])),
+            "Empty initial batch must trigger continuation while the 4th tag remains"
+        )
+        await viewModel.loadNextPage()
         XCTAssertEqual(viewModel.comics.map(\.id), ["found-in-fourth-tag"])
     }
 

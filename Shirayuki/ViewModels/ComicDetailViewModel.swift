@@ -24,6 +24,8 @@ final class ComicDetailViewModel: ObservableViewModel {
     @Published var offlineRecord: OfflineComicRecord?
     
     let comicId: String
+    /// Identifies the `loadDetail()` call that currently owns `isLoading`.
+    private var activeLoadID: UUID?
     private let appState: AppState
     private let preferences: FeedPreferenceStore
     private let likeAction: @Sendable (String, UInt64) async throws -> ActionResponse
@@ -51,12 +53,18 @@ final class ComicDetailViewModel: ObservableViewModel {
     
     func loadDetail() async {
         let capturedGeneration = appState.isLoggedIn ? appState.sessionGeneration : nil
+        let loadID = UUID()
+        activeLoadID = loadID
         isLoading = true
         errorMessage = nil
         readProgress = ReaderProgressStore.shared.progress(for: comicId)
         defer {
-            if capturedGeneration == nil || appState.sessionGeneration == capturedGeneration {
+            // Only the load that still owns `isLoading` may clear it, so a stale
+            // exit cannot leave the screen stuck on a spinner after a session
+            // change and cannot clear a newer load's flag either.
+            if activeLoadID == loadID {
                 isLoading = false
+                activeLoadID = nil
             }
         }
         do {
@@ -115,7 +123,7 @@ final class ComicDetailViewModel: ObservableViewModel {
         do {
             _ = try await likeAction(comicId, capturedGeneration)
             guard appState.isCurrentAuthenticatedSession(capturedGeneration),
-                  appState.accountScope == capturedScope else { return }
+                  capturedScope == nil || appState.accountScope == capturedScope else { return }
             isLiked.toggle()
             let tags = memoryTags
             preferences.recordTagSignal(
@@ -126,7 +134,7 @@ final class ComicDetailViewModel: ObservableViewModel {
             )
         } catch {
             guard appState.isCurrentAuthenticatedSession(capturedGeneration),
-                  appState.accountScope == capturedScope else { return }
+                  capturedScope == nil || appState.accountScope == capturedScope else { return }
             handleError(error)
         }
     }
@@ -138,7 +146,7 @@ final class ComicDetailViewModel: ObservableViewModel {
         do {
             _ = try await favoriteAction(comicId, capturedGeneration)
             guard appState.isCurrentAuthenticatedSession(capturedGeneration),
-                  appState.accountScope == capturedScope else { return }
+                  capturedScope == nil || appState.accountScope == capturedScope else { return }
             isFavorited.toggle()
             if isFavorited {
                 preferences.markFavorite(comicID: comicId, tags: memoryTags)
@@ -147,7 +155,7 @@ final class ComicDetailViewModel: ObservableViewModel {
             }
         } catch {
             guard appState.isCurrentAuthenticatedSession(capturedGeneration),
-                  appState.accountScope == capturedScope else { return }
+                  capturedScope == nil || appState.accountScope == capturedScope else { return }
             handleError(error)
         }
     }

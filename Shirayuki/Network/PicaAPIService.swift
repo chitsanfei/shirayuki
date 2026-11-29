@@ -237,6 +237,7 @@ actor PicaAPIService {
         let response: BaseResponse<ActionResponse> = try await APIClient.shared.request(
             .post,
             path: "comics/\(id)/like",
+            retry: false,
             expectedGeneration: generation
         )
         return response.data
@@ -245,7 +246,10 @@ actor PicaAPIService {
     /// Toggles the authenticated user's favorite state for a comic.
     func favoriteComic(id: String, generation: UInt64) async throws -> ActionResponse {
         let response: BaseResponse<ActionResponse> = try await APIClient.shared.request(
-            .post, path: "comics/\(id)/favourite", expectedGeneration: generation
+            .post,
+            path: "comics/\(id)/favourite",
+            retry: false,
+            expectedGeneration: generation
         )
         return response.data
     }

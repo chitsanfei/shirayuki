@@ -297,9 +297,15 @@ final class AgentCommandService {
                     generation: capturedGeneration
                 )
                 guard sessionIsLoggedIn(),
-                      sessionGenerationProvider() == capturedGeneration,
-                      states[sessionID]?.authorizationEpoch == capturedEpoch else {
+                      sessionGenerationProvider() == capturedGeneration else {
                     result = .loginRequired
+                    break
+                }
+                // A blocked-word (filter) change bumps the epoch while the user
+                // is still signed in: let the caller retry instead of telling
+                // them to log in again.
+                guard states[sessionID]?.authorizationEpoch == capturedEpoch else {
+                    result = .failure(.contextUnavailable)
                     break
                 }
                 items.forEach { states[sessionID, default: SessionState()].knownComicIDs.insert($0.comicID) }
@@ -830,10 +836,17 @@ final class AgentCommandService {
         guard !chapterIDs.isEmpty, Set(chapterIDs).count == chapterIDs.count else {
             return .failure(.invalidIdentifier)
         }
+        let capturedGeneration = sessionIsLoggedIn() ? sessionGenerationProvider() : nil
         do {
-            let comic = try await comicDetailProvider(comicID, sessionIsLoggedIn() ? sessionGenerationProvider() : nil)
+            let comic = try await comicDetailProvider(comicID, capturedGeneration)
             guard comic.allowDownload else { return .failure(.invalidIdentifier) }
             let chapters = try await chapterProvider(comicID)
+            // Cancellation is cooperative: the chapter fetch can finish after a
+            // sign-out, so re-check ownership before queueing the job.
+            guard sessionIsLoggedIn() == (capturedGeneration != nil),
+                  capturedGeneration == nil || sessionGenerationProvider() == capturedGeneration else {
+                return .failure(.loginRequired)
+            }
             knownChapterIDs[comicID] = Set(chapters.map(\.id))
             guard chapterIDs.allSatisfy({ id in chapters.contains { $0.id == id } }) else {
                 return .failure(.invalidIdentifier)

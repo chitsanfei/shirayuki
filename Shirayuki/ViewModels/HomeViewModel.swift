@@ -601,8 +601,14 @@ final class HomeViewModel: ObservableViewModel {
     func loadNextPage() async {
         guard !isLoading, currentPage < totalPages else { return }
         guard selectedMode == .latest || selectedMode == .recommended else { return }
+        let previousPage = currentPage
         currentPage += 1
         await loadComics()
+        // A batch that failed must not consume the page: otherwise the counter
+        // reaches `totalPages` and no later attempt can load it.
+        if errorMessage != nil, currentPage == previousPage + 1 {
+            currentPage = previousPage
+        }
     }
 
     func visibleComics(for snapshot: BlockedWordSnapshot) -> [ComicSummary] {

@@ -296,7 +296,9 @@ final class FeedPreferenceStore: ObservableObject {
         }
         guard !eligible.isEmpty else { return }
         for comic in eligible {
-            favoritedComicIDs.insert(comic.id)
+            // A favorites page can list the same comic twice; only the first
+            // insert may record affinity, otherwise its tags get doubled weight.
+            guard favoritedComicIDs.insert(comic.id).inserted else { continue }
             record(tags: comic.tags + comic.categories, weight: 2)
         }
         persistFavorites()
