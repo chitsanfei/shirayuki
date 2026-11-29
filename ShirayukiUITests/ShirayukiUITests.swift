@@ -94,6 +94,108 @@ final class ShirayukiUITests: XCTestCase {
     }
 
     @MainActor
+    func testAgentConversationIMessageLightDarkAndAccessibility2() throws {
+        XCUIDevice.shared.orientation = .portrait
+
+        // 1. Light mode showcase
+        let lightApp = XCUIApplication()
+        lightApp.launchArguments = ["--screenshot-mock", "--ui-test-agent-showcase"]
+        lightApp.launchEnvironment["SHIRAYUKI_SCREENSHOT_MOCK"] = "1"
+        lightApp.launchEnvironment["SHIRAYUKI_SCREENSHOT_THEME"] = "light"
+        lightApp.launchEnvironment["SHIRAYUKI_SCREENSHOT_LANGUAGE"] = "zh-Hans"
+        lightApp.launch()
+
+        waitUntil(element(lightApp, id: "agentConversationPanel"), predicate: "exists == true", timeout: 12)
+        let header = element(lightApp, id: "appTabHeader.chat")
+        waitUntil(header, predicate: "exists == true", timeout: 8)
+        XCTAssertTrue(header.staticTexts["Yuki"].waitForExistence(timeout: 5), "Top header must show Yuki")
+
+        let lightUserText = lightApp.staticTexts["画风好柔和！今晚就看这部"]
+        waitUntil(lightUserText, predicate: "exists == true", timeout: 8)
+        let lightUserFrame = waitForValidFrame(lightUserText, timeout: 6)
+
+        let typingIndicator = element(lightApp, id: "agentTypingIndicator")
+        waitUntil(typingIndicator, predicate: "exists == true", timeout: 8)
+
+        let lightInput = lightApp.descendants(matching: .any).matching(identifier: "agentInput").firstMatch
+        let lightInputFrame = waitForValidFrame(lightInput, timeout: 6)
+
+        // Turn 1 consecutive Yuki group renders only one "Yuki" sender label.
+        let turn1SenderLabels = lightApp.staticTexts.matching(
+            NSPredicate(format: "identifier BEGINSWITH 'agentSenderLabel.turn:showcase-turn-1'")
+        )
+        XCTAssertLessThanOrEqual(turn1SenderLabels.count, 1)
+        if turn1SenderLabels.count == 1 {
+            XCTAssertEqual(turn1SenderLabels.firstMatch.label, "Yuki")
+        }
+
+        // Native tab bar or fallback bar keeps "对话".
+        if lightApp.tabBars.firstMatch.exists {
+            XCTAssertTrue(lightApp.tabBars.buttons["对话"].exists)
+        } else {
+            XCTAssertTrue(lightApp.buttons["glassTabBar.chat"].exists)
+        }
+
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        attachScreenshot(lightApp, name: "agent-chat-light.png")
+        lightApp.terminate()
+
+        // 2. Dark mode showcase
+        let darkApp = XCUIApplication()
+        darkApp.launchArguments = ["--screenshot-mock", "--ui-test-agent-showcase"]
+        darkApp.launchEnvironment["SHIRAYUKI_SCREENSHOT_MOCK"] = "1"
+        darkApp.launchEnvironment["SHIRAYUKI_SCREENSHOT_THEME"] = "dark"
+        darkApp.launchEnvironment["SHIRAYUKI_SCREENSHOT_LANGUAGE"] = "zh-Hans"
+        darkApp.launch()
+
+        waitUntil(element(darkApp, id: "agentConversationPanel"), predicate: "exists == true", timeout: 12)
+        waitUntil(element(darkApp, id: "agentTypingIndicator"), predicate: "exists == true", timeout: 8)
+        waitUntil(darkApp.staticTexts["画风好柔和！今晚就看这部"], predicate: "exists == true", timeout: 8)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        attachScreenshot(darkApp, name: "agent-chat-dark.png")
+        darkApp.terminate()
+
+        // 3. Dynamic Type accessibility2 verification (no clipping or truncation)
+        let a11yApp = XCUIApplication()
+        a11yApp.launchArguments = [
+            "--screenshot-mock",
+            "--ui-test-agent-showcase",
+            "--ui-test-dynamic-type-accessibility2"
+        ]
+        a11yApp.launchEnvironment["SHIRAYUKI_SCREENSHOT_MOCK"] = "1"
+        a11yApp.launchEnvironment["SHIRAYUKI_SCREENSHOT_THEME"] = "light"
+        a11yApp.launchEnvironment["SHIRAYUKI_SCREENSHOT_LANGUAGE"] = "zh-Hans"
+        a11yApp.launch()
+
+        waitUntil(element(a11yApp, id: "agentConversationPanel"), predicate: "exists == true", timeout: 12)
+        let a11yHeader = element(a11yApp, id: "appTabHeader.chat")
+        waitUntil(a11yHeader, predicate: "exists == true", timeout: 8)
+        XCTAssertTrue(a11yHeader.staticTexts["Yuki"].waitForExistence(timeout: 5))
+
+        let a11yUserText = a11yApp.staticTexts["画风好柔和！今晚就看这部"]
+        waitUntil(a11yUserText, predicate: "exists == true", timeout: 8)
+        let a11yUserFrame = waitForValidFrame(a11yUserText, timeout: 6)
+        let a11yAppFrame = waitForValidFrame(a11yApp, timeout: 6)
+
+        XCTAssertGreaterThanOrEqual(a11yUserFrame.minX, a11yAppFrame.minX)
+        XCTAssertLessThanOrEqual(a11yUserFrame.maxX, a11yAppFrame.maxX)
+        XCTAssertGreaterThan(
+            a11yUserFrame.height,
+            lightUserFrame.height * 1.25,
+            "User bubble text should scale vertically under accessibility2 Dynamic Type"
+        )
+
+        let a11yInput = a11yApp.descendants(matching: .any).matching(identifier: "agentInput").firstMatch
+        let a11yInputFrame = waitForValidFrame(a11yInput, timeout: 6)
+        XCTAssertGreaterThanOrEqual(a11yInputFrame.minX, a11yAppFrame.minX)
+        XCTAssertLessThanOrEqual(a11yInputFrame.maxX, a11yAppFrame.maxX)
+        XCTAssertGreaterThanOrEqual(a11yInputFrame.height, lightInputFrame.height)
+
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        attachScreenshot(a11yApp, name: "agent-chat-accessibility2.png")
+    }
+
+    @MainActor
     func testAgentSettingsUseUnifiedDeepSeekProviderForm() throws {
         let app = XCUIApplication()
         app.launchArguments = [

@@ -53,6 +53,12 @@ final class AgentRuntime: ObservableObject {
         self.appState = appState
         self.llmSettings = llmSettings
 
+        if appState.isLoggedIn, let profile = appState.userProfile {
+            self.currentOwnerKey = AgentSessionOwner.pica(userID: profile.user.id)
+        } else {
+            self.currentOwnerKey = AgentSessionOwner.anonymous
+        }
+
         appState.$isLoggedIn.combineLatest(appState.$userProfile)
             .sink { [weak self] isLoggedIn, profile in
                 guard let self else { return }
@@ -502,7 +508,18 @@ final class AgentRuntime: ObservableObject {
         let sessionID = UUID(uuidString: "00000000-0000-0000-0000-000000000901") ?? UUID()
 
         let longNote = """
-        《白雪夜行录》最适合在夜深人静时一页一页慢慢读，整部作品用冷冽的雪原夜色和车厢暖灯构成很舒服的明暗对比，分镜留白充足、台词克制，前三话节奏舒缓不赶进度，尤其第二话站台重逢后的几页氛围非常安静治愈，完全不会带来紧张的剧情压力。如果你今晚只想看节奏轻柔、画风细腻、不烧脑的睡前读物，这部可以作为第一选择，看完还能接着翻短篇《红叶茶寮手记》换换口味。
+        《白雪夜行录》推荐清单：
+        1. 雪夜列车主题，节奏轻柔舒缓
+        2. 全彩手绘质感，适合睡前静读
+        3. 第 1 话 初雪夜站台重逢
+        4. 第 2 话 温暖车厢灯火微光
+        5. 第 3 话 玻璃花房与旧信件
+        6. 第 4 话 驶向黎明的北境列车
+        7. 角色对白克制，留白氛围极佳
+        8. 篇幅 128 页，两晚即可读完
+        9. 同调推荐：《海风电车线》
+        10. 短篇备选：《红叶茶寮手记》
+        11. 随时点“继续阅读”从上次进度接上
         """
 
         var session = AgentSession(
@@ -512,7 +529,7 @@ final class AgentRuntime: ObservableObject {
             createdAt: now.addingTimeInterval(-2_400),
             updatedAt: now.addingTimeInterval(-60),
             messages: [
-                .user(turnID: earlierTurnID, text: "晚上想找一部画风安静一点的治愈漫画", closesTurn: false),
+                .user(turnID: earlierTurnID, text: "看下这页并推荐睡前治愈漫", closesTurn: false),
                 .assistant(
                     turnID: earlierTurnID,
                     envelope: AgentAssistantEnvelope(
@@ -529,21 +546,13 @@ final class AgentRuntime: ObservableObject {
                 .assistant(
                     turnID: earlierTurnID,
                     envelope: AgentAssistantEnvelope(
-                        text: "给你挑了一部适合深夜静静翻阅的作品：《白雪夜行录》。",
-                        toolCalls: []
-                    ),
-                    closesTurn: false
-                ),
-                .assistant(
-                    turnID: earlierTurnID,
-                    envelope: AgentAssistantEnvelope(
                         text: longNote,
                         toolCalls: []
                     ),
                     closesTurn: true
                 ),
                 .user(turnID: followUpTurnID, text: "画风好柔和！今晚就看这部", closesTurn: true),
-                .user(turnID: followUpSecondTurnID, text: "顺便帮我找几部同作者的短篇", closesTurn: !includeTyping)
+                .user(turnID: followUpSecondTurnID, text: "再帮我找几部同作者短篇", closesTurn: !includeTyping)
             ],
             turnTimestamps: [
                 earlierTurnID: now.addingTimeInterval(-2_400),
@@ -569,7 +578,7 @@ final class AgentRuntime: ObservableObject {
         stateCode = nil
         pendingConfirmation = nil
         if let imageData = ScreenshotMockFixtures.imageData(
-            for: "\(ScreenshotMockFixtures.mockHost)/static/mock-reader-01.png"
+            for: "\(ScreenshotMockFixtures.mockHost)/mock-cover-01.png"
         ) {
             transientToolImages[Self.transientImageKey(
                 sessionID: sessionID,

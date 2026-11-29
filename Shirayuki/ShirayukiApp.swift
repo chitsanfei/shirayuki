@@ -85,6 +85,14 @@ struct ShirayukiApp: App {
             appState: appState,
             llmSettings: llmSettings
         )
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--ui-test-agent-showcase") {
+            runtime.seedShowcaseConversationForTesting(
+                includeTyping: !ProcessInfo.processInfo.arguments.contains("--ui-test-agent-no-typing")
+            )
+            navigation.requestTab(.chat)
+        }
+        #endif
 
         _appState = StateObject(wrappedValue: appState)
         _localization = StateObject(wrappedValue: localization)
@@ -110,6 +118,9 @@ struct ShirayukiApp: App {
                 .environment(\.locale, localization.locale)
                 .preferredColorScheme(appearance.themeMode.colorScheme)
                 .tint(Color.almaMint)
+                #if DEBUG
+                .modifier(DebugDynamicTypeOverrideModifier())
+                #endif
         }
     }
 
@@ -128,3 +139,20 @@ struct ShirayukiApp: App {
         #endif
     }
 }
+
+#if DEBUG
+private struct DebugDynamicTypeOverrideModifier: ViewModifier {
+    private var usesAccessibility2: Bool {
+        ProcessInfo.processInfo.arguments.contains("--ui-test-dynamic-type-accessibility2")
+    }
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if usesAccessibility2 {
+            content.environment(\.dynamicTypeSize, .accessibility2)
+        } else {
+            content
+        }
+    }
+}
+#endif

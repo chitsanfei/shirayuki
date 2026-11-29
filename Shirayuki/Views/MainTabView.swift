@@ -8,7 +8,13 @@ struct MainTabView: View {
     @EnvironmentObject private var appearance: AppAppearanceStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    #if DEBUG
+    @State private var selectedTab: AppTab = ProcessInfo.processInfo.arguments.contains("--ui-test-agent-showcase")
+        ? .chat
+        : .home
+    #else
     @State private var selectedTab: AppTab = .home
+    #endif
     @State private var isKeyboardVisible = false
     @State private var isContextSuppressingAgent = false
 
@@ -38,6 +44,7 @@ struct MainTabView: View {
             .onChange(of: appState.startupState) { _, state in
                 navigation.setRootContext(rootContext)
                 if case .readyAuthenticated = state {
+                    consumeRequestedTab()
                     Task { await autoRefreshMemoryIfNeeded() }
                 }
                 syncFloatingAgentAllowlist()
