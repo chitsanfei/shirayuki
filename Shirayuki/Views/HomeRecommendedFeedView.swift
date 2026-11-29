@@ -11,6 +11,7 @@ struct HomeRecommendedFeedView: View {
     @ObservedObject private var localization = AppLocalization.shared
     @ObservedObject private var preferences = FeedPreferenceStore.shared
     @ObservedObject private var autoPreviewSettings = FeedAutoPreviewStore.shared
+    @ObservedObject private var appState = AppState.shared
     @StateObject private var autoPreview = FeedAutoPreviewController()
     @EnvironmentObject private var navigation: AppNavigationCoordinator
     @EnvironmentObject private var blockedWords: UserDefaultsBlockedWordRepository
@@ -29,6 +30,7 @@ struct HomeRecommendedFeedView: View {
     @State private var currentComicID: String?
     @State private var commentsComicID: String?
     @State private var favoriteBusyIDs: Set<String> = []
+    @State private var reconciledFavoriteComicIDs: Set<String> = []
     @State private var toastMessage: String?
     @State private var pageEnteredAt = Date()
     @State private var interactedComicID: String?
@@ -115,6 +117,29 @@ struct HomeRecommendedFeedView: View {
         .onDisappear {
             autoPreview.stop()
         }
+        .onChange(of: appState.userProfile?.user.id) { _, _ in
+            reconciledFavoriteComicIDs.removeAll()
+        }
+        .task(id: favoriteReconcileKey) {
+            #if DEBUG
+            if HomeUITestFixtures.isEnabled || ScreenshotMockMode.isEnabled { return }
+            #endif
+            guard appState.isLoggedIn,
+                  let comicID = activeComic?.id,
+                  !favoriteBusyIDs.contains(comicID),
+                  !reconciledFavoriteComicIDs.contains(comicID) else { return }
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled, !favoriteBusyIDs.contains(comicID) else { return }
+            guard let detail = try? await PicaAPIService.shared.fetchComicDetail(id: comicID),
+                  !Task.isCancelled,
+                  !favoriteBusyIDs.contains(comicID) else { return }
+            reconciledFavoriteComicIDs.insert(comicID)
+            preferences.reconcileFavorite(comicID: comicID, isFavorited: detail.isFavourite)
+        }
+    }
+
+    private var favoriteReconcileKey: String {
+        "\(appState.userProfile?.user.id ?? "signedOut")|\(activeComic?.id ?? "none")"
     }
 
     private var previewTaskKey: String {
@@ -562,7 +587,6 @@ struct HomeRecommendedFeedView: View {
     private func toggleFavorite(_ comic: ComicSummary) {
         guard !favoriteBusyIDs.contains(comic.id) else { return }
         favoriteBusyIDs.insert(comic.id)
-        let wasFavorited = preferences.isFavorited(comic.id)
         interactedComicID = comic.id
         evaluatedPageIDs.insert(comic.id)
         #if os(iOS)
@@ -572,17 +596,42 @@ struct HomeRecommendedFeedView: View {
         Task { @MainActor in
             defer { favoriteBusyIDs.remove(comic.id) }
             do {
-                _ = try await PicaAPIService.shared.favoriteComic(id: comic.id)
-                if wasFavorited {
-                    preferences.record(.unfavorite, comic: comic)
-                    showToast(localization.text("feed.unfavorited"))
-                } else {
+                // `comics/{id}/favourite` toggles, so the direction has to come
+                // from the server. The local set is only seeded from page 1 of
+                // `users/favourite` and never pruned, which made the app send the
+                // opposite toggle, record the opposite signal, and show a heart
+                // that disagreed with the server.
+                let wasFavorited = try await PicaAPIService.shared
+                    .fetchComicDetail(id: comic.id)
+                    .isFavourite
+                preferences.reconcileFavorite(comicID: comic.id, isFavorited: wasFavorited)
+                let response = try await PicaAPIService.shared.favoriteComic(id: comic.id)
+                let isNowFavorited = Self.resolvedFavoriteToggleOutcome(
+                    action: response.action,
+                    wasFavorited: wasFavorited
+                )
+                reconciledFavoriteComicIDs.insert(comic.id)
+                if isNowFavorited {
                     preferences.record(.favorite, comic: comic)
                     showToast(localization.text("feed.savedToast"))
+                } else {
+                    preferences.record(.unfavorite, comic: comic)
+                    showToast(localization.text("feed.unfavorited"))
                 }
             } catch {
                 showToast(localization.text("feed.errorToast"))
             }
+        }
+    }
+
+    nonisolated static func resolvedFavoriteToggleOutcome(action: String, wasFavorited: Bool) -> Bool {
+        switch action.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "favourite", "favorite":
+            return true
+        case "un_favourite", "unfavourite", "unfavorite":
+            return false
+        default:
+            return !wasFavorited
         }
     }
 

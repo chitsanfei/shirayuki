@@ -324,4 +324,48 @@ final class MemoryAndFeedTests: XCTestCase {
             ).allowsFloatingAgent
         )
     }
+
+    func testReconcileFavoriteAndServerToggleOutcome() {
+        let suiteName = "feed-reconcile-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = FeedPreferenceStore(defaults: defaults)
+        store.applyAccountScope("account-fav")
+        let comic = ComicSummary(id: "comic-stale", title: "Stale Local", tags: ["治愈"])
+
+        // Local favorite cache missed this comic before, or retained an unfavorited comic.
+        store.reconcileFavorite(comicID: comic.id, isFavorited: true)
+        XCTAssertTrue(store.isFavorited(comic.id))
+        XCTAssertTrue(store.tagWeights.isEmpty, "Reconciliation must not inflate tag weights")
+        XCTAssertEqual(store.interactionCount(.favorite), 0)
+
+        store.reconcileFavorite(comicID: comic.id, isFavorited: false)
+        XCTAssertFalse(store.isFavorited(comic.id))
+
+        XCTAssertTrue(
+            HomeRecommendedFeedView.resolvedFavoriteToggleOutcome(
+                action: "favourite",
+                wasFavorited: false
+            )
+        )
+        XCTAssertFalse(
+            HomeRecommendedFeedView.resolvedFavoriteToggleOutcome(
+                action: "un_favourite",
+                wasFavorited: true
+            )
+        )
+        XCTAssertTrue(
+            HomeRecommendedFeedView.resolvedFavoriteToggleOutcome(
+                action: "",
+                wasFavorited: false
+            )
+        )
+        XCTAssertFalse(
+            HomeRecommendedFeedView.resolvedFavoriteToggleOutcome(
+                action: "",
+                wasFavorited: true
+            )
+        )
+    }
 }
