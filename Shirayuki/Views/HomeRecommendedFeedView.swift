@@ -681,8 +681,8 @@ final class FeedFavoriteController: ObservableObject {
     private var cancellables: Set<AnyCancellable> = []
 
     init(
-        appState: AppState = .shared,
-        preferences: FeedPreferenceStore = .shared,
+        appState: AppState? = nil,
+        preferences: FeedPreferenceStore? = nil,
         detailFetcher: @escaping @Sendable (String, UInt64) async throws -> ComicDetail = { id, generation in
             try await PicaAPIService.shared.fetchComicDetail(id: id, generation: generation)
         },
@@ -690,6 +690,8 @@ final class FeedFavoriteController: ObservableObject {
             try await PicaAPIService.shared.favoriteComic(id: id, generation: generation)
         }
     ) {
+        let appState = appState ?? .shared
+        let preferences = preferences ?? .shared
         self.appState = appState
         self.preferences = preferences
         self.detailFetcher = detailFetcher

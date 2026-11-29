@@ -35,8 +35,8 @@ final class ComicDetailViewModel: ObservableViewModel {
     
     init(
         comicId: String,
-        appState: AppState = .shared,
-        preferences: FeedPreferenceStore = .shared,
+        appState: AppState? = nil,
+        preferences: FeedPreferenceStore? = nil,
         likeAction: @escaping @Sendable (String, UInt64) async throws -> ActionResponse = { id, generation in
             try await PicaAPIService.shared.likeComic(id: id, generation: generation)
         },
@@ -45,8 +45,8 @@ final class ComicDetailViewModel: ObservableViewModel {
         }
     ) {
         self.comicId = comicId
-        self.appState = appState
-        self.preferences = preferences
+        self.appState = appState ?? .shared
+        self.preferences = preferences ?? .shared
         self.likeAction = likeAction
         self.favoriteAction = favoriteAction
     }

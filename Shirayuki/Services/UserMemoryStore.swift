@@ -79,10 +79,10 @@ final class UserMemoryStore: ObservableObject {
 
     init(
         defaults: UserDefaults = .standard,
-        preferences: FeedPreferenceStore = .shared
+        preferences: FeedPreferenceStore? = nil
     ) {
         self.defaults = defaults
-        self.preferences = preferences
+        self.preferences = preferences ?? .shared
         reload()
     }
 

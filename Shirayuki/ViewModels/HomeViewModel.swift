@@ -61,9 +61,9 @@ final class HomeViewModel: ObservableViewModel {
     }
 
     init(
-        appState: AppState = .shared,
-        preferenceStore: FeedPreferenceStore = .shared,
-        memoryStore: UserMemoryStore = .shared,
+        appState: AppState? = nil,
+        preferenceStore: FeedPreferenceStore? = nil,
+        memoryStore: UserMemoryStore? = nil,
         comicsFetcher: @escaping @Sendable (ComicsPayload) async throws -> ComicsList = { payload in
             try await PicaAPIService.shared.fetchComics(payload: payload)
         },
@@ -74,6 +74,9 @@ final class HomeViewModel: ObservableViewModel {
             try await PicaAPIService.shared.fetchFavoriteComics(page: 1, sort: .dd, generation: generation)
         }
     ) {
+        let appState = appState ?? .shared
+        let preferenceStore = preferenceStore ?? .shared
+        let memoryStore = memoryStore ?? .shared
         self.appState = appState
         self.preferenceStore = preferenceStore
         self.memoryStore = memoryStore

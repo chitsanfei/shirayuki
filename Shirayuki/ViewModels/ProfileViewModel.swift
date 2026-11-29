@@ -24,7 +24,7 @@ final class ProfileViewModel: ObservableViewModel {
     private var sessionCancellable: AnyCancellable?
 
     init(
-        appState: AppState = .shared,
+        appState: AppState? = nil,
         profileFetcher: @escaping @Sendable (UInt64) async throws -> UserProfileResponse = { generation in
             try await PicaAPIService.shared.fetchUserProfile(generation: generation)
         },
@@ -35,6 +35,7 @@ final class ProfileViewModel: ObservableViewModel {
             try await PicaAPIService.shared.punchIn(generation: generation)
         }
     ) {
+        let appState = appState ?? .shared
         self.appState = appState
         self.profileFetcher = profileFetcher
         self.favoritesFetcher = favoritesFetcher
