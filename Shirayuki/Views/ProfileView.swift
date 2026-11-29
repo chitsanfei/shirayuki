@@ -4,6 +4,7 @@ import SwiftUI
 /// and session controls, all in floating glass groups.
 struct ProfileView: View {
     @StateObject private var viewModel = ProfileViewModel()
+    @ObservedObject private var appState = AppState.shared
     @ObservedObject private var localization = AppLocalization.shared
     @ObservedObject private var preferences = FeedPreferenceStore.shared
     @ObservedObject private var memory = UserMemoryStore.shared
@@ -95,9 +96,8 @@ struct ProfileView: View {
             Text(localization.text("profile.logout.confirm.message"))
         }
         .agentPageContext(.tab(AppTab.profile.rawValue))
-        .task {
-            guard viewModel.userProfile == nil else { return }
-            await viewModel.loadProfile()
+        .task(id: appState.sessionGeneration) {
+            await viewModel.reloadForCurrentSessionIfNeeded()
         }
     }
 

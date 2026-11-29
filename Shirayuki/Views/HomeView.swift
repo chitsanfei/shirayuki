@@ -118,8 +118,11 @@ struct HomeView: View {
             guard viewModel.comics.isEmpty else { return }
             await viewModel.loadHome()
         }
-        .onChange(of: appState.accountScope) { _, _ in
-            viewModel.seedPreferencesIfNeeded()
+        .onChange(of: appState.accountScope) { _, newScope in
+            guard newScope != nil else { return }
+            Task {
+                await viewModel.reloadForActiveScopeIfNeeded(ensureLoadedIfMounted: true)
+            }
         }
         .onAppear {
             routePendingReader()

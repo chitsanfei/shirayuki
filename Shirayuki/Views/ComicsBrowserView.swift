@@ -55,12 +55,31 @@ final class ComicsBrowserViewModel: ObservableViewModel {
     @Published private(set) var lastEvaluatedBlockedRevision: UInt64 = 0
     
     let source: ComicsBrowserSource
+    private var observedSessionGeneration: UInt64
+    private var sessionCancellable: AnyCancellable?
     
     init(source: ComicsBrowserSource) {
         self.source = source
+        self.observedSessionGeneration = AppState.shared.sessionGeneration
+        self.sessionCancellable = AppState.shared.$sessionGeneration
+            .dropFirst()
+            .sink { [weak self] generation in
+                guard let self, self.observedSessionGeneration != generation else { return }
+                self.observedSessionGeneration = generation
+                if case .favorites = self.source {
+                    self.comics = []
+                    self.currentPage = 1
+                    self.totalPages = 1
+                    self.lastLoadedPageIDs = []
+                    self.errorMessage = nil
+                    self.isLoading = false
+                }
+            }
     }
     
     func load(reset: Bool = false) async {
+        let appState = AppState.shared
+        let capturedSession = appState.sessionGeneration
         if reset {
             currentPage = 1
             comics = []
@@ -68,7 +87,11 @@ final class ComicsBrowserViewModel: ObservableViewModel {
         
         isLoading = true
         errorMessage = nil
-        defer { isLoading = false }
+        defer {
+            if appState.sessionGeneration == capturedSession {
+                isLoading = false
+            }
+        }
         
         do {
             let result: ComicsList
@@ -86,7 +109,18 @@ final class ComicsBrowserViewModel: ObservableViewModel {
                     )
                 )
             case .favorites:
-                result = try await PicaAPIService.shared.fetchFavoriteComics(page: currentPage, sort: .dd)
+                guard appState.isLoggedIn else {
+                    comics = []
+                    currentPage = 1
+                    totalPages = 1
+                    return
+                }
+                result = try await PicaAPIService.shared.fetchFavoriteComics(
+                    page: currentPage,
+                    sort: .dd,
+                    generation: capturedSession
+                )
+                guard appState.isCurrentAuthenticatedSession(capturedSession) else { return }
             }
             
             if reset {
@@ -99,6 +133,9 @@ final class ComicsBrowserViewModel: ObservableViewModel {
             currentPage = result.page
             totalPages = result.pages
         } catch {
+            if case .favorites = source, !appState.isCurrentAuthenticatedSession(capturedSession) {
+                return
+            }
             handleError(error)
         }
     }
