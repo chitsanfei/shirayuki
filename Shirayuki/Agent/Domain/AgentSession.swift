@@ -42,6 +42,7 @@ nonisolated struct AgentSession: Codable, Equatable, Sendable, Identifiable {
     var updatedAt: Date
     var messages: [AgentProtocolMessageRecord]
     var compaction: AgentContextCompaction? = nil
+    var turnTimestamps: [String: Date]? = nil
 }
 
 nonisolated struct AgentSessionMetadata: Codable, Equatable, Sendable, Identifiable {

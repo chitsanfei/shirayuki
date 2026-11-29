@@ -281,7 +281,7 @@ nonisolated private enum AppLocalizationCatalog {
             .japanese: "あなたの漫画相棒"
         ],
         "chat.empty.title": [
-            .simplifiedChinese: "想看点什？",
+            .simplifiedChinese: "想看点什么？",
             .traditionalChinese: "想看點什麼？",
             .english: "What are you in the mood for?",
             .japanese: "何を読みたい？"
@@ -2951,7 +2951,67 @@ nonisolated private enum AppLocalizationCatalog {
             .simplifiedChinese: "确认", .traditionalChinese: "確認", .english: "Confirm", .japanese: "確認"
         ],
         "agent.title": [
-            .simplifiedChinese: "Shirayuki Agent", .traditionalChinese: "Shirayuki Agent", .english: "Shirayuki Agent", .japanese: "Shirayuki Agent"
+            .simplifiedChinese: "Yuki", .traditionalChinese: "Yuki", .english: "Yuki", .japanese: "Yuki"
+        ],
+        "agent.typing.accessibility": [
+            .simplifiedChinese: "Yuki 正在输入…",
+            .traditionalChinese: "Yuki 正在輸入…",
+            .english: "Yuki is typing…",
+            .japanese: "Yuki が入力中…"
+        ],
+        "agent.bubble.accessibility.user": [
+            .simplifiedChinese: "我：%@",
+            .traditionalChinese: "我：%@",
+            .english: "Me: %@",
+            .japanese: "自分：%@"
+        ],
+        "agent.bubble.accessibility.agent": [
+            .simplifiedChinese: "Yuki：%@",
+            .traditionalChinese: "Yuki：%@",
+            .english: "Yuki: %@",
+            .japanese: "Yuki：%@"
+        ],
+        "agent.message.expand": [
+            .simplifiedChinese: "展开全文",
+            .traditionalChinese: "展開全文",
+            .english: "Show more",
+            .japanese: "全文を表示"
+        ],
+        "agent.message.collapse": [
+            .simplifiedChinese: "收起",
+            .traditionalChinese: "收起",
+            .english: "Show less",
+            .japanese: "折りたたむ"
+        ],
+        "agent.tool.summary.single": [
+            .simplifiedChinese: "已调用：%@",
+            .traditionalChinese: "已呼叫：%@",
+            .english: "Used %@",
+            .japanese: "%@ を実行"
+        ],
+        "agent.tool.summary.multiple": [
+            .simplifiedChinese: "已调用 %d 项工具（%@）",
+            .traditionalChinese: "已呼叫 %d 項工具（%@）",
+            .english: "Used %d tools (%@)",
+            .japanese: "%d 件のツールを実行（%@）"
+        ],
+        "agent.tool.imageCaptured": [
+            .simplifiedChinese: "阅读页截图",
+            .traditionalChinese: "閱讀頁截圖",
+            .english: "Reader page snapshot",
+            .japanese: "閲覧ページのスナップショット"
+        ],
+        "agent.timestamp.today": [
+            .simplifiedChinese: "今天 %@",
+            .traditionalChinese: "今天 %@",
+            .english: "Today %@",
+            .japanese: "今日 %@"
+        ],
+        "agent.timestamp.yesterday": [
+            .simplifiedChinese: "昨天 %@",
+            .traditionalChinese: "昨天 %@",
+            .english: "Yesterday %@",
+            .japanese: "昨日 %@"
         ],
         "agent.empty": [
             .simplifiedChinese: "发送消息开始新会话", .traditionalChinese: "傳送訊息開始新會話", .english: "Send a message to start a session", .japanese: "メッセージを送信してセッションを開始"
