@@ -6,6 +6,7 @@ import SwiftUI
 struct ChatTabView: View {
     @EnvironmentObject private var runtime: AgentRuntime
     @EnvironmentObject private var navigation: AppNavigationCoordinator
+    @ObservedObject private var localization = AppLocalization.shared
     @State private var selectedComicId: String?
 
     var body: some View {
@@ -13,6 +14,7 @@ struct ChatTabView: View {
             AgentConversationView(presentation: .tab) { comicID in
                 selectedComicId = comicID
             }
+            .navigationTitle(localization.text("agent.title"))
             #if os(iOS)
             .toolbar(.hidden, for: .navigationBar)
             #endif

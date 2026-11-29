@@ -9,6 +9,7 @@ struct AppTabHeader<Trailing: View>: View {
     }
 
     let tab: AppTab
+    let title: String?
     let subtitle: String
     var style: Style
     var trailing: Trailing
@@ -26,11 +27,13 @@ struct AppTabHeader<Trailing: View>: View {
 
     init(
         tab: AppTab,
+        title: String? = nil,
         subtitle: String,
         style: Style = .standard,
         @ViewBuilder trailing: () -> Trailing
     ) {
         self.tab = tab
+        self.title = title
         self.subtitle = subtitle
         self.style = style
         self.trailing = trailing()
@@ -41,7 +44,7 @@ struct AppTabHeader<Trailing: View>: View {
             iconBadge
 
             VStack(alignment: .leading, spacing: 1) {
-                Text(tab.title)
+                Text(title ?? tab.title)
                     .font(.system(size: isCompactHeight ? 22 : 27, weight: .bold, design: .rounded))
                     .foregroundStyle(titleColor)
                     .lineLimit(1)
