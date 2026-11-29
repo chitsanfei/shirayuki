@@ -368,4 +368,154 @@ final class MemoryAndFeedTests: XCTestCase {
             )
         )
     }
+
+    func testBackgroundFavoriteReconcileStartedBeforeToggleIsDiscarded() async {
+        let suiteName = "feed-reconcile-race-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let feed = FeedPreferenceStore(defaults: defaults)
+        let memory = UserMemoryStore(defaults: defaults, preferences: feed)
+        let appState = AppState(
+            forTestingWithInitialToken: "token-a",
+            memoryStore: memory,
+            preferenceStore: feed,
+            fetchProfile: { UserProfileResponse(user: UserProfile(id: "account-a", name: "User A")) }
+        )
+        await appState.loadUserProfile()
+
+        let (detailRequests, detailContinuations) = AsyncStream<
+            CheckedContinuation<ComicDetail, Error>
+        >.makeStream()
+        var detailIterator = detailRequests.makeAsyncIterator()
+
+        let controller = FeedFavoriteController(
+            appState: appState,
+            preferences: feed,
+            detailFetcher: { _ in
+                try await withCheckedThrowingContinuation { continuation in
+                    detailContinuations.yield(continuation)
+                }
+            },
+            favoriteToggler: { _ in ActionResponse(action: "favourite") }
+        )
+
+        // Start a background reconcile read that observes stale unfavorited state.
+        let reconcileTask = Task {
+            await controller.reconcileIfNeeded(comicID: "comic-1", debounceNanoseconds: 0)
+        }
+        guard let staleReadContinuation = await detailIterator.next() else {
+            return XCTFail("Expected background detail fetch")
+        }
+
+        // User toggles favorite on comic-1 and completes before the background read resumes.
+        let toggleTask = Task {
+            await controller.toggleFavorite(ComicSummary(id: "comic-1", title: "C1", tags: ["治愈"]))
+        }
+        guard let toggleDetailContinuation = await detailIterator.next() else {
+            return XCTFail("Expected toggle preflight detail fetch")
+        }
+        toggleDetailContinuation.resume(returning: ComicDetail(id: "comic-1", title: "C1", isFavourite: false))
+        let toggleOutcome = await toggleTask.value
+        XCTAssertEqual(toggleOutcome, .favorited)
+        XCTAssertTrue(feed.isFavorited("comic-1"))
+        XCTAssertFalse(controller.isBusy("comic-1"))
+
+        // Even though the comic is no longer busy, the earlier background read
+        // carries a stale revision and must not revert the heart back to false.
+        staleReadContinuation.resume(returning: ComicDetail(id: "comic-1", title: "C1", isFavourite: false))
+        let appliedStaleRead = await reconcileTask.value
+        XCTAssertFalse(appliedStaleRead)
+        XCTAssertTrue(feed.isFavorited("comic-1"))
+    }
+
+    func testFavoriteToggleBindsToOriginatingSessionAcrossAccountSwitchAndRelogin() async throws {
+        let suiteName = "feed-toggle-session-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let feed = FeedPreferenceStore(defaults: defaults)
+        let memory = UserMemoryStore(defaults: defaults, preferences: feed)
+        let (detailRequests, detailContinuations) = AsyncStream<
+            CheckedContinuation<ComicDetail, Error>
+        >.makeStream()
+        var detailIterator = detailRequests.makeAsyncIterator()
+
+        let (toggleRequests, toggleContinuations) = AsyncStream<
+            CheckedContinuation<ActionResponse, Error>
+        >.makeStream()
+        var toggleIterator = toggleRequests.makeAsyncIterator()
+
+        actor ProfileRouter {
+            var currentID = "account-a"
+            func setID(_ next: String) { currentID = next }
+            func profile() -> UserProfileResponse {
+                UserProfileResponse(user: UserProfile(id: currentID, name: currentID))
+            }
+        }
+        let router = ProfileRouter()
+
+        let appState = AppState(
+            forTestingWithInitialToken: "token-a",
+            memoryStore: memory,
+            preferenceStore: feed,
+            login: { username, _ in
+                await router.setID(username)
+                return "token-\(username)"
+            },
+            fetchProfile: { await router.profile() }
+        )
+        await appState.loadUserProfile()
+
+        let controller = FeedFavoriteController(
+            appState: appState,
+            preferences: feed,
+            detailFetcher: { _ in
+                try await withCheckedThrowingContinuation { continuation in
+                    detailContinuations.yield(continuation)
+                }
+            },
+            favoriteToggler: { _ in
+                try await withCheckedThrowingContinuation { continuation in
+                    toggleContinuations.yield(continuation)
+                }
+            }
+        )
+
+        // Case 1: Account A starts a toggle, Account B signs in before A's detail returns.
+        let crossAccountTask = Task {
+            await controller.toggleFavorite(ComicSummary(id: "comic-a", title: "A", tags: ["猎奇"]))
+        }
+        guard let detailA = await detailIterator.next() else {
+            return XCTFail("Expected detail request in session A")
+        }
+
+        try await appState.login(username: "account-b", password: "pw")
+        XCTAssertEqual(appState.userProfile?.user.id, "account-b")
+
+        detailA.resume(returning: ComicDetail(id: "comic-a", title: "A", isFavourite: true))
+        let crossAccountOutcome = await crossAccountTask.value
+        XCTAssertEqual(crossAccountOutcome, .discarded)
+        XCTAssertFalse(feed.isFavorited("comic-a"), "A's detail response must not pollute B's favorites")
+
+        // Case 2: Re-login as the SAME account after favorite POST is in flight.
+        let reloginTask = Task {
+            await controller.toggleFavorite(ComicSummary(id: "comic-b", title: "B", tags: ["治愈"]))
+        }
+        guard let detailB1 = await detailIterator.next() else {
+            return XCTFail("Expected detail request before re-login")
+        }
+        detailB1.resume(returning: ComicDetail(id: "comic-b", title: "B", isFavourite: false))
+        guard let toggleB1 = await toggleIterator.next() else {
+            return XCTFail("Expected toggle request before re-login")
+        }
+
+        appState.logout()
+        try await appState.login(username: "account-b", password: "pw")
+
+        toggleB1.resume(returning: ActionResponse(action: "favourite"))
+        let reloginOutcome = await reloginTask.value
+        XCTAssertEqual(reloginOutcome, .discarded)
+        XCTAssertEqual(feed.interactionCount(.favorite), 0)
+    }
 }

@@ -390,7 +390,9 @@ final class ReaderViewModel: ObservableViewModel {
         generation: UUID
     ) -> Bool {
         guard canCommitChapterLoad(generation),
-              let committedIndex = chapters.firstIndex(where: { $0.id == targetChapter.id }) else { return false }
+              let committedIndex = chapters.firstIndex(where: { $0.id == targetChapter.id }) else {
+            return false
+        }
         currentChapterIndex = committedIndex
         images = loadedImages
         currentChapterTitle = title

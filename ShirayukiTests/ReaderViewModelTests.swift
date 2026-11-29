@@ -210,43 +210,6 @@ final class ReaderViewModelTests: XCTestCase {
         XCTAssertEqual(committed?.pageIndex, 0)
     }
 
-    func testChapterLoadUsesUpdatedCatalogBeforeCommitting() async throws {
-        let comic = try makeComic(id: "updated-catalog-comic")
-        let current = try makeChapter(uid: "uid-current", id: "current", title: "Chapter 1", order: 1)
-        let target = try makeChapter(uid: "uid-target", id: "target", title: "Chapter 2", order: 2)
-        let inserted = try makeChapter(uid: "uid-inserted", id: "inserted", title: "Inserted", order: 3)
-        let currentImage = try makeImage(uid: "current-image", path: "/current.jpg")
-        let incomingImage = try makeImage(uid: "incoming-image", path: "/incoming.jpg")
-        defer { ReaderProgressStore.shared.clearProgress(for: comic.id) }
-
-        for targetWasRemoved in [true, false] {
-            let (requests, yields) = AsyncStream<
-                CheckedContinuation<([ChapterImage], String), Error>
-            >.makeStream()
-            var iterator = requests.makeAsyncIterator()
-            let viewModel = ReaderViewModel(
-                comic: comic,
-                initialChapters: [current, target],
-                chapterImagesFetcher: { _, _ in
-                    try await withCheckedThrowingContinuation { yields.yield($0) }
-                }
-            )
-            viewModel.chapters = [current, target]
-            viewModel.currentChapterTitle = current.title
-            viewModel.images = [currentImage]
-            let load = Task { await viewModel.goToChapter(1) }
-            let request = await iterator.next()
-            viewModel.chapters = targetWasRemoved ? [current, inserted] : [current, inserted, target]
-            request?.resume(returning: ([incomingImage], target.title))
-            yields.finish()
-            await load.value
-
-            XCTAssertEqual(viewModel.currentChapterIndex, targetWasRemoved ? 0 : 2)
-            XCTAssertEqual(viewModel.currentChapterTitle, targetWasRemoved ? current.title : target.title)
-            XCTAssertEqual(viewModel.images.map(\.uid), [targetWasRemoved ? currentImage.uid : incomingImage.uid])
-        }
-    }
-
     func testApplyUserScrollPageUpdatesIndexWithoutScrollTarget() throws {
         let comic = try makeComic(id: "scroll-comic")
         let chapter = try makeChapter(uid: "uid-s", id: "chapter-s", title: "第1话", order: 1)
@@ -303,6 +266,67 @@ final class ReaderViewModelTests: XCTestCase {
             ),
             .notDownloaded
         )
+    }
+
+    func testChapterLoadDiscardedWhenTargetRemovedFromCatalogAndCommittedAtMovedIndex() async throws {
+        let comic = try makeComic(id: "catalog-mutation-comic")
+        let prologue = try makeChapter(uid: "uid-0", id: "chapter-0", title: "序章", order: 0)
+        let chapterA = try makeChapter(uid: "uid-1", id: "chapter-1", title: "第1话", order: 1)
+        let chapterB = try makeChapter(uid: "uid-2", id: "chapter-2", title: "第2话", order: 2)
+        let imagesA = try (1...4).map { try makeImage(uid: "cat-a-\($0)", path: "/a/\($0).jpg") }
+        let imagesB = try (1...3).map { try makeImage(uid: "cat-b-\($0)", path: "/b/\($0).jpg") }
+
+        let (fetchRequests, fetchContinuations) = AsyncStream<
+            CheckedContinuation<([ChapterImage], String), Error>
+        >.makeStream()
+        var requestIterator = fetchRequests.makeAsyncIterator()
+
+        let viewModel = ReaderViewModel(
+            comic: comic,
+            initialChapters: [chapterA, chapterB],
+            initialChapterIndex: 0,
+            initialChapterId: chapterA.id,
+            initialChapterOrder: chapterA.order,
+            chapterImagesFetcher: { _, _ in
+                try await withCheckedThrowingContinuation { continuation in
+                    fetchContinuations.yield(continuation)
+                }
+            }
+        )
+        viewModel.chapters = [chapterA, chapterB]
+        viewModel.currentChapterIndex = 0
+        viewModel.images = imagesA
+        viewModel.currentChapterTitle = chapterA.title
+        viewModel.currentPageIndex = 2
+
+        // Remove target chapter B while its images are still loading.
+        let removedLoad = Task { await viewModel.goToChapter(1, startingPage: 0) }
+        guard let removedContinuation = await requestIterator.next() else {
+            return XCTFail("Expected chapter B image request")
+        }
+        viewModel.chapters = [chapterA]
+        removedContinuation.resume(returning: (imagesB, chapterB.title))
+        await removedLoad.value
+
+        XCTAssertEqual(viewModel.currentChapterIndex, 0)
+        XCTAssertEqual(viewModel.images.map(\.uid), imagesA.map(\.uid))
+        XCTAssertEqual(viewModel.currentChapterTitle, chapterA.title)
+        XCTAssertEqual(viewModel.currentPageIndex, 2)
+
+        // When target chapter B shifts index in catalog while loading, commit at its new index.
+        viewModel.chapters = [chapterA, chapterB]
+        let movedLoad = Task { await viewModel.goToChapter(1, startingPage: 1) }
+        guard let movedContinuation = await requestIterator.next() else {
+            return XCTFail("Expected moved chapter B image request")
+        }
+        viewModel.chapters = [prologue, chapterA, chapterB]
+        movedContinuation.resume(returning: (imagesB, chapterB.title))
+        await movedLoad.value
+
+        XCTAssertEqual(viewModel.currentChapterIndex, 2)
+        XCTAssertEqual(viewModel.images.map(\.uid), imagesB.map(\.uid))
+        XCTAssertEqual(viewModel.currentChapterTitle, chapterB.title)
+        XCTAssertEqual(viewModel.currentPageIndex, 1)
     }
 
 }

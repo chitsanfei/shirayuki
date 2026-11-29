@@ -19,28 +19,65 @@ final class HomeViewModel: ObservableViewModel {
     @Published private(set) var lastEvaluatedBlockedRevision: UInt64 = 0
 
     private var seenComicIDs: Set<String> = []
-    private var seededScope: AppState.AccountScope?
+    private var seededSessionGeneration: UInt64?
+    private var inFlightSeedGeneration: UInt64?
+    private var observedSessionGeneration: UInt64
     private var loadToken = UUID()
-    private var recommendationContinuation = RecommendationContinuation()
+    private var lastRecommendedTag: String?
     private let maximumRecommendedBatches = 24
-    private struct RecommendationContinuation {
-        /// The next server page to probe for each tag.
-        var tagPages: [String: Int] = [:]
-        var exhaustedTags: Set<String> = []
-        var lastTag: String?
-    }
-
-    private struct RecommendationBatch {
-        var docs: [ComicSummary]
-        var page: Int
-        var pages: Int
-        var continuation: RecommendationContinuation
-    }
+    /// Server page cursor per recommendation tag. Without this, a user with a
+    /// single eligible tag re-requests page 1 on every batch and the ID filter
+    /// then drops everything, so nothing new ever loads.
+    private var recommendedTagPages: [String: Int] = [:]
+    private var exhaustedRecommendedTags: Set<String> = []
     /// How many server pages of one tag a single batch may walk while looking
     /// for comics that are not on screen yet.
     private static let maximumRecommendedPageProbes = 3
 
-    init() {
+    private let appState: AppState
+    private let preferenceStore: FeedPreferenceStore
+    private let memoryStore: UserMemoryStore
+    private let comicsFetcher: @Sendable (ComicsPayload) async throws -> ComicsList
+    private let rankFetcher: @Sendable (ComicRankType) async throws -> ComicsList
+    private let favoritesSeeder: @Sendable () async throws -> ComicsList
+    private var sessionCancellable: AnyCancellable?
+
+    private struct RecommendedBatchResult {
+        let docs: [ComicSummary]
+        let page: Int
+        let pages: Int
+        let tagPageUpdates: [String: Int]
+        let newlyExhaustedTags: Set<String>
+        let lastSelectedTag: String?
+    }
+
+    init(
+        appState: AppState = .shared,
+        preferenceStore: FeedPreferenceStore = .shared,
+        memoryStore: UserMemoryStore = .shared,
+        comicsFetcher: @escaping @Sendable (ComicsPayload) async throws -> ComicsList = { payload in
+            try await PicaAPIService.shared.fetchComics(payload: payload)
+        },
+        rankFetcher: @escaping @Sendable (ComicRankType) async throws -> ComicsList = { type in
+            try await PicaAPIService.shared.fetchComicRank(type: type)
+        },
+        favoritesSeeder: @escaping @Sendable () async throws -> ComicsList = {
+            try await PicaAPIService.shared.fetchFavoriteComics(page: 1, sort: .dd)
+        }
+    ) {
+        self.appState = appState
+        self.preferenceStore = preferenceStore
+        self.memoryStore = memoryStore
+        self.comicsFetcher = comicsFetcher
+        self.rankFetcher = rankFetcher
+        self.favoritesSeeder = favoritesSeeder
+        self.observedSessionGeneration = appState.sessionGeneration
+        self.sessionCancellable = appState.$sessionGeneration
+            .sink { [weak self] generation in
+                guard let self, self.observedSessionGeneration != generation else { return }
+                self.observedSessionGeneration = generation
+                self.resetForSessionChange()
+            }
         #if DEBUG
         if ScreenshotMockMode.isEnabled {
             let items = ScreenshotMockFixtures.comics(for: .recommended)
@@ -58,6 +95,30 @@ final class HomeViewModel: ObservableViewModel {
     // MainActor deinit runtime helper under XCTest's task-local scope.
     nonisolated deinit {}
 
+    private func resetForSessionChange() {
+        loadToken = UUID()
+        isLoading = false
+        errorMessage = nil
+        currentPage = 1
+        totalPages = 1
+        comics = []
+        lastLoadedPageIDs = []
+        seenComicIDs.removeAll()
+        recommendedTagPages.removeAll()
+        exhaustedRecommendedTags.removeAll()
+        lastRecommendedTag = nil
+        seededSessionGeneration = nil
+        inFlightSeedGeneration = nil
+    }
+
+    func recommendedCursorForTesting(tag: String) -> Int? {
+        recommendedTagPages[FeedMemoryBias.normalize(tag)]
+    }
+
+    func isRecommendedTagExhaustedForTesting(tag: String) -> Bool {
+        exhaustedRecommendedTags.contains(FeedMemoryBias.normalize(tag))
+    }
+
     var navigationTitle: String {
         selectedMode.displayName
     }
@@ -73,6 +134,7 @@ final class HomeViewModel: ObservableViewModel {
     func loadComics(reset: Bool = false) async {
         let token = UUID()
         loadToken = token
+        let capturedSession = appState.sessionGeneration
         let mode = selectedMode
 
         #if DEBUG
@@ -91,21 +153,26 @@ final class HomeViewModel: ObservableViewModel {
 
         if reset {
             currentPage = 1
+            totalPages = 1
             comics = []
             seenComicIDs = []
+            recommendedTagPages.removeAll()
+            exhaustedRecommendedTags.removeAll()
+            lastRecommendedTag = nil
         }
 
+        let basePage = max(currentPage, 1)
         isLoading = true
         errorMessage = nil
         defer {
-            if loadToken == token {
+            if loadToken == token, appState.sessionGeneration == capturedSession {
                 isLoading = false
             }
         }
         #if DEBUG
         if HomeUITestFixtures.isEnabled {
             await HomeUITestFixtures.ensureImagesSeeded()
-            guard loadToken == token else { return }
+            guard loadToken == token, appState.sessionGeneration == capturedSession else { return }
             let items = HomeUITestFixtures.comics
             comics = items
             currentPage = 1
@@ -118,43 +185,54 @@ final class HomeViewModel: ObservableViewModel {
 
         do {
             var incoming: [ComicSummary] = []
-            var nextContinuation: RecommendationContinuation?
-            var resolvedPage = currentPage
+            var resolvedPage = basePage
             var resolvedPages = totalPages
+            var stagedRecommendedBatch: RecommendedBatchResult?
             switch mode {
             case .recommended:
-                let batch = await loadRecommendedBatch(reset: reset)
+                let batch = await loadRecommendedBatch(reset: reset, basePage: basePage)
+                stagedRecommendedBatch = batch
                 incoming = batch.docs
                 resolvedPage = batch.page
                 resolvedPages = batch.pages
-                nextContinuation = batch.continuation
             case .latest:
                 let pool = try await loadLatestPages(
-                    startingAt: currentPage,
+                    startingAt: basePage,
                     count: 1
                 )
                 incoming = pool.docs
                 resolvedPage = pool.page
                 resolvedPages = pool.pages
             case .daily:
-                let result = try await PicaAPIService.shared.fetchComicRank(type: .daily)
+                let result = try await rankFetcher(.daily)
                 incoming = result.docs
                 resolvedPage = result.page
                 resolvedPages = result.pages
             case .weekly:
-                let result = try await PicaAPIService.shared.fetchComicRank(type: .weekly)
+                let result = try await rankFetcher(.weekly)
                 incoming = result.docs
                 resolvedPage = result.page
                 resolvedPages = result.pages
             case .monthly:
-                let result = try await PicaAPIService.shared.fetchComicRank(type: .monthly)
+                let result = try await rankFetcher(.monthly)
                 incoming = result.docs
                 resolvedPage = result.page
                 resolvedPages = result.pages
             }
 
-            guard loadToken == token else { return }
-            if let nextContinuation { recommendationContinuation = nextContinuation }
+            guard loadToken == token, appState.sessionGeneration == capturedSession else { return }
+            if let stagedRecommendedBatch {
+                for (key, nextPage) in stagedRecommendedBatch.tagPageUpdates {
+                    recommendedTagPages[key] = nextPage
+                }
+                for key in stagedRecommendedBatch.newlyExhaustedTags {
+                    exhaustedRecommendedTags.insert(key)
+                    recommendedTagPages.removeValue(forKey: key)
+                }
+                if let lastSelectedTag = stagedRecommendedBatch.lastSelectedTag {
+                    lastRecommendedTag = lastSelectedTag
+                }
+            }
             currentPage = resolvedPage
             totalPages = resolvedPages
             let fresh = incoming.filter { seenComicIDs.insert($0.id).inserted }
@@ -165,7 +243,7 @@ final class HomeViewModel: ObservableViewModel {
             }
             lastLoadedPageIDs = fresh.map(\.id)
         } catch {
-            guard loadToken == token else { return }
+            guard loadToken == token, appState.sessionGeneration == capturedSession else { return }
             handleError(error)
         }
     }
@@ -182,9 +260,7 @@ final class HomeViewModel: ObservableViewModel {
         for offset in 0..<max(count, 1) {
             let targetPage = startPage + offset
             do {
-                let result = try await PicaAPIService.shared.fetchComics(
-                    payload: makePayload(page: targetPage)
-                )
+                let result = try await comicsFetcher(makePayload(page: targetPage))
                 didLoadAnyPage = true
                 collected.append(contentsOf: result.docs)
                 lastPage = result.page
@@ -207,28 +283,26 @@ final class HomeViewModel: ObservableViewModel {
     /// Recommended comics come from the user's liked tags, never from the
     /// latest stream. Distinct eligible tags are sampled per batch and the
     /// results are shuffled, so neither the first card nor the rest follows
-    /// upload time.
-    private func loadRecommendedBatch(reset: Bool) async
-        -> RecommendationBatch {
-        let batchPage = max(currentPage, 1)
-        let eligibleTags = recommendationTags()
-        var continuation = recommendationContinuation
-        if reset {
-            continuation.tagPages.removeAll()
-            continuation.exhaustedTags.removeAll()
-        }
+    /// upload time. Cursor changes are staged until `loadComics` confirms this
+    /// request still owns `loadToken` and the originating session.
+    private func loadRecommendedBatch(reset: Bool, basePage: Int) async -> RecommendedBatchResult {
+        let candidates = recommendationTags()
         let selectedTags = Self.selectRecommendedBatchTags(
-            candidates: eligibleTags,
-            exhaustedKeys: continuation.exhaustedTags,
-            lastTag: continuation.lastTag,
+            candidates: candidates,
+            exhaustedKeys: exhaustedRecommendedTags,
+            lastTag: lastRecommendedTag,
             maxCount: reset ? 3 : 1
         )
 
         var knownIDs = seenComicIDs
         var collected: [ComicSummary] = []
+        var tagPageUpdates: [String: Int] = [:]
+        var newlyExhaustedTags: Set<String> = []
+        let snapshotTagPages = recommendedTagPages
+
         for tag in selectedTags {
             let key = FeedMemoryBias.normalize(tag)
-            var page = continuation.tagPages[key] ?? 1
+            var page = snapshotTagPages[key] ?? 1
             var exhaustedTag = false
             for _ in 0..<Self.maximumRecommendedPageProbes {
                 let payload = ComicsPayload(
@@ -240,7 +314,7 @@ final class HomeViewModel: ObservableViewModel {
                     ct: nil,
                     ca: nil
                 )
-                guard let result = try? await PicaAPIService.shared.fetchComics(payload: payload) else { break }
+                guard let result = try? await comicsFetcher(payload) else { break }
                 let step = Self.recommendedBatchStep(
                     fetched: result.docs,
                     resultPage: result.page,
@@ -254,52 +328,51 @@ final class HomeViewModel: ObservableViewModel {
                     break
                 }
                 guard step.shouldProbeAgain else {
-                    exhaustedTag = result.page >= result.pages
+                    exhaustedTag = true
                     break
                 }
             }
             if exhaustedTag {
-                continuation.exhaustedTags.insert(key)
+                newlyExhaustedTags.insert(key)
             } else {
-                continuation.tagPages[key] = page
+                tagPageUpdates[key] = page
             }
         }
 
-        if !selectedTags.isEmpty {
-            continuation.lastTag = selectedTags.last
-        }
+        let effectiveExhausted = exhaustedRecommendedTags.union(newlyExhaustedTags)
+        let hasUnprobedEligibleTags = !Self.selectRecommendedBatchTags(
+            candidates: candidates,
+            exhaustedKeys: effectiveExhausted,
+            lastTag: nil,
+            maxCount: 1
+        ).isEmpty
 
         if collected.isEmpty {
-            collected = await randomRankBatch()
+            let rankDocs = (await randomRankBatch()).filter { !knownIDs.contains($0.id) }
+            let nextPage = min(basePage + 1, maximumRecommendedBatches)
+            let canContinue = (!rankDocs.isEmpty || hasUnprobedEligibleTags)
+                && basePage < maximumRecommendedBatches
+            return RecommendedBatchResult(
+                docs: rankDocs.shuffled(),
+                page: basePage,
+                pages: canContinue ? nextPage : basePage,
+                tagPageUpdates: tagPageUpdates,
+                newlyExhaustedTags: newlyExhaustedTags,
+                lastSelectedTag: selectedTags.last
+            )
         }
 
-        let hasUnexhaustedTags = eligibleTags.contains {
-            !continuation.exhaustedTags.contains(FeedMemoryBias.normalize($0))
-        }
-        let nextPage = Self.recommendedBatchLimit(
-            page: batchPage,
-            maximumBatches: maximumRecommendedBatches,
-            foundComics: !collected.isEmpty,
-            hasUnexhaustedTags: hasUnexhaustedTags
-        )
         var seen = Set<String>()
         let unique = collected.filter { seen.insert($0.id).inserted }
-        return RecommendationBatch(
+        let nextPage = min(basePage + 1, maximumRecommendedBatches)
+        return RecommendedBatchResult(
             docs: unique.shuffled(),
-            page: batchPage,
+            page: basePage,
             pages: nextPage,
-            continuation: continuation
+            tagPageUpdates: tagPageUpdates,
+            newlyExhaustedTags: newlyExhaustedTags,
+            lastSelectedTag: selectedTags.last
         )
-    }
-
-    nonisolated static func recommendedBatchLimit(
-        page: Int,
-        maximumBatches: Int,
-        foundComics: Bool,
-        hasUnexhaustedTags: Bool
-    ) -> Int {
-        guard foundComics || hasUnexhaustedTags else { return page }
-        return min(page + 1, maximumBatches)
     }
 
     /// Selects up to `maxCount` distinct non-exhausted recommendation tags for
@@ -354,10 +427,10 @@ final class HomeViewModel: ObservableViewModel {
     }
 
     private func recommendationTags() -> [String] {
-        guard FeedPreferenceStore.shared.isPersonalizationEnabled else { return [] }
-        let profile = UserMemoryStore.shared.profile
+        guard preferenceStore.isPersonalizationEnabled else { return [] }
+        let profile = memoryStore.profile
         let disliked = Set((profile?.dislikedTags ?? []).map(FeedMemoryBias.normalize))
-        let learned = FeedPreferenceStore.shared.topTags(limit: 16).map(\.tag)
+        let learned = preferenceStore.topTags(limit: 16).map(\.tag)
         let candidates = (profile?.likedTags ?? []) + learned
         var seen = Set<String>()
         var result: [String] = []
@@ -372,11 +445,12 @@ final class HomeViewModel: ObservableViewModel {
         return result
     }
 
-    /// Fall back to a random chart when tag probes produce no comics.
+    /// Fallback when no tag preference exists yet: a random chart,
+    /// never the latest stream.
     private func randomRankBatch() async -> [ComicSummary] {
         let rankTypes: [ComicRankType] = [.daily, .weekly, .monthly]
         guard let type = rankTypes.randomElement(),
-              let result = try? await PicaAPIService.shared.fetchComicRank(type: type) else {
+              let result = try? await rankFetcher(type) else {
             return []
         }
         return result.docs
@@ -386,17 +460,34 @@ final class HomeViewModel: ObservableViewModel {
         #if DEBUG
         if HomeUITestFixtures.isEnabled || ScreenshotMockMode.isEnabled { return }
         #endif
-        guard let scope = AppState.shared.accountScope, seededScope != scope else { return }
-        seededScope = scope
-        Task { @MainActor in
-            guard AppState.shared.accountScope == scope,
-                  let favorites = try? await PicaAPIService.shared.fetchFavoriteComics(
-                      page: 1,
-                      sort: .dd
-                  ),
-                  AppState.shared.accountScope == scope else { return }
-            FeedPreferenceStore.shared.seed(from: favorites.docs)
+        guard appState.isLoggedIn,
+              appState.userProfile != nil,
+              seededSessionGeneration != appState.sessionGeneration,
+              inFlightSeedGeneration != appState.sessionGeneration else { return }
+        Task { @MainActor [weak self] in
+            await self?.performFavoriteSeedIfNeeded()
         }
+    }
+
+    /// Seeds initial favorite IDs and tag weights only if the originating
+    /// session still owns the active account scope when the request completes.
+    func performFavoriteSeedIfNeeded() async {
+        guard appState.isLoggedIn,
+              let expectedAccountID = appState.userProfile?.user.id else { return }
+        let generation = appState.sessionGeneration
+        guard seededSessionGeneration != generation,
+              inFlightSeedGeneration != generation else { return }
+        inFlightSeedGeneration = generation
+        defer {
+            if inFlightSeedGeneration == generation {
+                inFlightSeedGeneration = nil
+            }
+        }
+        guard let favorites = try? await favoritesSeeder() else { return }
+        guard appState.isCurrentAuthenticatedSession(generation),
+              appState.userProfile?.user.id == expectedAccountID else { return }
+        seededSessionGeneration = generation
+        preferenceStore.seed(from: favorites.docs)
     }
 
     func selectMode(_ mode: HomeDisplayMode) async {
@@ -420,7 +511,6 @@ final class HomeViewModel: ObservableViewModel {
         guard !isLoading,
               selectedMode == .latest || selectedMode == .recommended,
               currentPage < totalPages else { return false }
-        if selectedMode == .recommended, lastLoadedPageIDs.isEmpty { return true }
         let latestIDs = Set(lastLoadedPageIDs)
         let latest = comics.filter { latestIDs.contains($0.id) }
         return !latest.isEmpty && PicaAgentAdapters.visibleComics(latest, snapshot: snapshot).isEmpty

@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 #if canImport(UIKit)
 import UIKit
@@ -13,6 +14,7 @@ struct HomeRecommendedFeedView: View {
     @ObservedObject private var autoPreviewSettings = FeedAutoPreviewStore.shared
     @ObservedObject private var appState = AppState.shared
     @StateObject private var autoPreview = FeedAutoPreviewController()
+    @StateObject private var favoriteController = FeedFavoriteController()
     @EnvironmentObject private var navigation: AppNavigationCoordinator
     @EnvironmentObject private var blockedWords: UserDefaultsBlockedWordRepository
     @Environment(\.glassTabBarReservedHeight) private var tabBarReserved
@@ -29,9 +31,6 @@ struct HomeRecommendedFeedView: View {
 
     @State private var currentComicID: String?
     @State private var commentsComicID: String?
-    @State private var favoriteBusyIDs: Set<String> = []
-    @State private var favoriteMutationRevisions: [String: UInt64] = [:]
-    @State private var reconciledFavoriteComicIDs: Set<String> = []
     @State private var toastMessage: String?
     @State private var pageEnteredAt = Date()
     @State private var interactedComicID: String?
@@ -96,7 +95,7 @@ struct HomeRecommendedFeedView: View {
         }
         .onChange(of: viewModel.isLoading) { _, isLoading in
             guard !isLoading else { return }
-            if visibleComics.isEmpty || viewModel.lastLoadedPageIDs.isEmpty,
+            if visibleComics.isEmpty,
                viewModel.shouldLoadFilteredPage(for: blockedWords.currentSnapshot) {
                 Task { await viewModel.loadNextPage() }
             } else {
@@ -118,34 +117,23 @@ struct HomeRecommendedFeedView: View {
         .onDisappear {
             autoPreview.stop()
         }
-        .onChange(of: appState.accountScope) { _, _ in
-            reconciledFavoriteComicIDs.removeAll()
+        .onChange(of: appState.userProfile?.user.id) { _, _ in
+            favoriteController.syncSessionIfNeeded()
+        }
+        .onChange(of: appState.sessionGeneration) { _, _ in
+            favoriteController.syncSessionIfNeeded()
         }
         .task(id: favoriteReconcileKey) {
             #if DEBUG
             if HomeUITestFixtures.isEnabled || ScreenshotMockMode.isEnabled { return }
             #endif
-            guard let scope = appState.accountScope,
-                  let comicID = activeComic?.id,
-                  !favoriteBusyIDs.contains(comicID),
-                  !reconciledFavoriteComicIDs.contains(comicID) else { return }
-            try? await Task.sleep(nanoseconds: 250_000_000)
-            guard !Task.isCancelled,
-                  appState.accountScope == scope,
-                  !favoriteBusyIDs.contains(comicID) else { return }
-            let revision = favoriteMutationRevisions[comicID, default: 0]
-            guard let detail = try? await PicaAPIService.shared.fetchComicDetail(id: comicID),
-                  !Task.isCancelled,
-                  appState.accountScope == scope,
-                  favoriteMutationRevisions[comicID, default: 0] == revision,
-                  !favoriteBusyIDs.contains(comicID) else { return }
-            reconciledFavoriteComicIDs.insert(comicID)
-            preferences.reconcileFavorite(comicID: comicID, isFavorited: detail.isFavourite)
+            guard let comicID = activeComic?.id else { return }
+            await favoriteController.reconcileIfNeeded(comicID: comicID)
         }
     }
 
     private var favoriteReconcileKey: String {
-        "\(appState.sessionGeneration)|\(appState.accountScope?.accountID ?? "signedOut")|\(activeComic?.id ?? "none")"
+        "\(appState.sessionGeneration)|\(appState.userProfile?.user.id ?? "signedOut")|\(activeComic?.id ?? "none")"
     }
 
     private var previewTaskKey: String {
@@ -377,7 +365,7 @@ struct HomeRecommendedFeedView: View {
                 ? localization.text("feed.favorited")
                 : localization.text("feed.favorite"),
             tint: preferences.isFavorited(comic.id) ? Color.pink : Color.white,
-            isBusy: favoriteBusyIDs.contains(comic.id)
+            isBusy: favoriteController.isBusy(comic.id)
         ) {
             toggleFavorite(comic)
         }
@@ -591,10 +579,7 @@ struct HomeRecommendedFeedView: View {
     }
 
     private func toggleFavorite(_ comic: ComicSummary) {
-        guard let generation = appState.authenticatedSessionGeneration,
-              !favoriteBusyIDs.contains(comic.id) else { return }
-        favoriteMutationRevisions[comic.id, default: 0] &+= 1
-        favoriteBusyIDs.insert(comic.id)
+        guard appState.isLoggedIn, !favoriteController.isBusy(comic.id) else { return }
         interactedComicID = comic.id
         evaluatedPageIDs.insert(comic.id)
         #if os(iOS)
@@ -602,36 +587,15 @@ struct HomeRecommendedFeedView: View {
         #endif
 
         Task { @MainActor in
-            defer { favoriteBusyIDs.remove(comic.id) }
-            guard appState.authenticatedSessionGeneration == generation else { return }
-            do {
-                // `comics/{id}/favourite` toggles, so the direction has to come
-                // from the server. The local set is only seeded from page 1 of
-                // `users/favourite` and never pruned, which made the app send the
-                // opposite toggle, record the opposite signal, and show a heart
-                // that disagreed with the server.
-                let wasFavorited = try await PicaAPIService.shared
-                    .fetchComicDetail(id: comic.id)
-                    .isFavourite
-                guard appState.authenticatedSessionGeneration == generation else { return }
-                preferences.reconcileFavorite(comicID: comic.id, isFavorited: wasFavorited)
-                let response = try await PicaAPIService.shared.favoriteComic(id: comic.id, generation: generation)
-                guard appState.authenticatedSessionGeneration == generation else { return }
-                let isNowFavorited = Self.resolvedFavoriteToggleOutcome(
-                    action: response.action,
-                    wasFavorited: wasFavorited
-                )
-                reconciledFavoriteComicIDs.insert(comic.id)
-                if isNowFavorited {
-                    preferences.record(.favorite, comic: comic)
-                    showToast(localization.text("feed.savedToast"))
-                } else {
-                    preferences.record(.unfavorite, comic: comic)
-                    showToast(localization.text("feed.unfavorited"))
-                }
-            } catch {
-                guard appState.authenticatedSessionGeneration == generation else { return }
+            switch await favoriteController.toggleFavorite(comic) {
+            case .favorited:
+                showToast(localization.text("feed.savedToast"))
+            case .unfavorited:
+                showToast(localization.text("feed.unfavorited"))
+            case .failed:
                 showToast(localization.text("feed.errorToast"))
+            case .discarded:
+                break
             }
         }
     }
@@ -691,6 +655,156 @@ struct HomeRecommendedFeedView: View {
         Task { await viewModel.loadNextPage() }
     }
 
+}
+
+nonisolated enum FavoriteToggleOutcome: Equatable, Sendable {
+    case favorited
+    case unfavorited
+    case failed
+    case discarded
+}
+
+/// Coordinates background favorite reconciliation and explicit favorite toggles
+/// with both per-comic mutation revisions and the originating session.
+@MainActor
+final class FeedFavoriteController: ObservableObject {
+    private let appState: AppState
+    private let preferences: FeedPreferenceStore
+    private let detailFetcher: @Sendable (String) async throws -> ComicDetail
+    private let favoriteToggler: @Sendable (String) async throws -> ActionResponse
+
+    @Published private var busySessionsByComicID: [String: UInt64] = [:]
+    private(set) var reconciledComicIDs: Set<String> = []
+    private var mutationRevisions: [String: UInt64] = [:]
+    private var trackedSessionGeneration: UInt64?
+    private var sessionCancellable: AnyCancellable?
+
+    init(
+        appState: AppState = .shared,
+        preferences: FeedPreferenceStore = .shared,
+        detailFetcher: @escaping @Sendable (String) async throws -> ComicDetail = { id in
+            try await PicaAPIService.shared.fetchComicDetail(id: id)
+        },
+        favoriteToggler: @escaping @Sendable (String) async throws -> ActionResponse = { id in
+            try await PicaAPIService.shared.favoriteComic(id: id)
+        }
+    ) {
+        self.appState = appState
+        self.preferences = preferences
+        self.detailFetcher = detailFetcher
+        self.favoriteToggler = favoriteToggler
+        self.trackedSessionGeneration = appState.isLoggedIn ? appState.sessionGeneration : nil
+        self.sessionCancellable = appState.$sessionGeneration
+            .dropFirst()
+            .sink { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.syncSessionIfNeeded()
+                }
+            }
+    }
+
+    nonisolated deinit {}
+
+    func syncSessionIfNeeded() {
+        let current = appState.isLoggedIn ? appState.sessionGeneration : nil
+        guard trackedSessionGeneration != current else { return }
+        trackedSessionGeneration = current
+        reconciledComicIDs.removeAll()
+        busySessionsByComicID.removeAll()
+        mutationRevisions.removeAll()
+    }
+
+    func isBusy(_ comicID: String) -> Bool {
+        appState.isLoggedIn && busySessionsByComicID[comicID] == appState.sessionGeneration
+    }
+
+    @discardableResult
+    func reconcileIfNeeded(
+        comicID: String,
+        debounceNanoseconds: UInt64 = 250_000_000
+    ) async -> Bool {
+        syncSessionIfNeeded()
+        guard appState.isLoggedIn else { return false }
+        let capturedSession = appState.sessionGeneration
+        let capturedAccountID = appState.userProfile?.user.id
+        guard !isBusy(comicID), !reconciledComicIDs.contains(comicID) else { return false }
+        let capturedRevision = mutationRevisions[comicID, default: 0]
+
+        if debounceNanoseconds > 0 {
+            try? await Task.sleep(nanoseconds: debounceNanoseconds)
+        }
+        guard !Task.isCancelled,
+              appState.isCurrentAuthenticatedSession(capturedSession),
+              capturedAccountID == nil || appState.userProfile?.user.id == capturedAccountID,
+              !isBusy(comicID),
+              mutationRevisions[comicID, default: 0] == capturedRevision else {
+            return false
+        }
+
+        guard let detail = try? await detailFetcher(comicID),
+              !Task.isCancelled,
+              appState.isCurrentAuthenticatedSession(capturedSession),
+              capturedAccountID == nil || appState.userProfile?.user.id == capturedAccountID,
+              !isBusy(comicID),
+              mutationRevisions[comicID, default: 0] == capturedRevision else {
+            return false
+        }
+
+        reconciledComicIDs.insert(comicID)
+        preferences.reconcileFavorite(comicID: comicID, isFavorited: detail.isFavourite)
+        return true
+    }
+
+    @discardableResult
+    func toggleFavorite(_ comic: ComicSummary) async -> FavoriteToggleOutcome {
+        syncSessionIfNeeded()
+        guard appState.isLoggedIn else { return .discarded }
+        let capturedSession = appState.sessionGeneration
+        guard !isBusy(comic.id) else { return .discarded }
+
+        busySessionsByComicID[comic.id] = capturedSession
+        mutationRevisions[comic.id, default: 0] &+= 1
+        defer {
+            if busySessionsByComicID[comic.id] == capturedSession {
+                busySessionsByComicID.removeValue(forKey: comic.id)
+            }
+        }
+
+        do {
+            // `comics/{id}/favourite` toggles, so the direction has to come
+            // from the server. The local set is only seeded from page 1 of
+            // `users/favourite` and never pruned, which made the app send the
+            // opposite toggle, record the opposite signal, and show a heart
+            // that disagreed with the server.
+            let wasFavorited = try await detailFetcher(comic.id).isFavourite
+            guard appState.isCurrentAuthenticatedSession(capturedSession) else {
+                return .discarded
+            }
+            preferences.reconcileFavorite(comicID: comic.id, isFavorited: wasFavorited)
+
+            let response = try await favoriteToggler(comic.id)
+            guard appState.isCurrentAuthenticatedSession(capturedSession) else {
+                return .discarded
+            }
+            let isNowFavorited = HomeRecommendedFeedView.resolvedFavoriteToggleOutcome(
+                action: response.action,
+                wasFavorited: wasFavorited
+            )
+            reconciledComicIDs.insert(comic.id)
+            if isNowFavorited {
+                preferences.record(.favorite, comic: comic)
+                return .favorited
+            } else {
+                preferences.record(.unfavorite, comic: comic)
+                return .unfavorited
+            }
+        } catch {
+            guard appState.isCurrentAuthenticatedSession(capturedSession) else {
+                return .discarded
+            }
+            return .failed
+        }
+    }
 }
 
 // MARK: - Artwork
