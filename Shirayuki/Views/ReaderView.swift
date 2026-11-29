@@ -188,11 +188,18 @@ private struct ReaderPageFramePreferenceKey: PreferenceKey {
 }
 
 /// Vertical edge positions used to detect an extra swipe past the first/last page.
-private struct ReaderVerticalEdgeMetrics: Equatable {
+struct ReaderVerticalEdgeMetrics: Equatable {
     var top: CGFloat?
     var bottom: CGFloat?
 
     static let zero = ReaderVerticalEdgeMetrics(top: nil, bottom: nil)
+
+    /// The top sentinel is only laid out while it is onscreen, so a missing
+    /// measurement means the reader is mid-chapter and therefore not at the top.
+    func isAtTop(threshold: CGFloat = -8) -> Bool {
+        guard let top else { return false }
+        return top >= threshold
+    }
 }
 
 private struct ReaderVerticalEdgePreferenceKey: PreferenceKey {
@@ -381,7 +388,7 @@ struct VerticalReader: View {
                 }
                 .onPreferenceChange(ReaderVerticalEdgePreferenceKey.self) { metrics in
                     edgeMetrics = metrics
-                    isAtTop = (metrics.top ?? 0) >= -8
+                    isAtTop = metrics.isAtTop()
                     if let bottom = metrics.bottom {
                         isAtBottom = bottom <= geometry.size.height + 32
                     } else {
@@ -448,14 +455,14 @@ struct VerticalReader: View {
                         #if os(iOS)
                         UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
                         #endif
-                        Task { await viewModel.goNextChapter() }
+                        viewModel.requestNextChapter()
                     } else if startedAtTop, dy > 0, !viewModel.isFirstChapter {
                         isAtTop = false
                         isAtBottom = false
                         #if os(iOS)
                         UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
                         #endif
-                        Task { await viewModel.goPreviousChapter(startingPage: .max) }
+                        viewModel.requestPreviousChapter(startingPage: .max)
                     }
                 }
         )
@@ -609,14 +616,14 @@ struct HorizontalReader: View {
                         #if os(iOS)
                         UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
                         #endif
-                        Task { await viewModel.goNextChapter() }
+                        viewModel.requestNextChapter()
                     } else if dx > 0,
                               startPage == 0,
                               !viewModel.isFirstChapter {
                         #if os(iOS)
                         UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
                         #endif
-                        Task { await viewModel.goPreviousChapter(startingPage: .max) }
+                        viewModel.requestPreviousChapter(startingPage: .max)
                     }
                 }
         )
@@ -900,7 +907,7 @@ struct ReaderBottomToolbar: View {
                                 systemImage: "backward.end.fill",
                                 isDisabled: viewModel.isFirstChapter
                             ) {
-                                Task { await viewModel.goPreviousChapter() }
+                                viewModel.requestPreviousChapter()
                             }
                             
                             ReaderToolbarIconButton(systemImage: "list.bullet", action: onChapterTap)
@@ -927,7 +934,7 @@ struct ReaderBottomToolbar: View {
                                 systemImage: "forward.end.fill",
                                 isDisabled: viewModel.isLastChapter
                             ) {
-                                Task { await viewModel.goNextChapter() }
+                                viewModel.requestNextChapter()
                             }
                         }
                     }

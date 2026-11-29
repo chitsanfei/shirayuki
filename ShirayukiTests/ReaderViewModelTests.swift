@@ -73,6 +73,143 @@ final class ReaderViewModelTests: XCTestCase {
         XCTAssertEqual(progress?.pageIndex, 4)
     }
 
+    func testUnmeasuredTopEdgeIsNotAtTop() {
+        XCTAssertFalse(
+            ReaderVerticalEdgeMetrics(top: nil, bottom: nil).isAtTop(),
+            "A missing top measurement means the sentinel is offscreen (mid-chapter)"
+        )
+        XCTAssertTrue(ReaderVerticalEdgeMetrics(top: 0, bottom: nil).isAtTop())
+        XCTAssertTrue(ReaderVerticalEdgeMetrics(top: -8, bottom: nil).isAtTop())
+        XCTAssertFalse(ReaderVerticalEdgeMetrics(top: -9, bottom: nil).isAtTop())
+    }
+
+    func testClosingDuringChapterSwipeKeepsDisplayedChapterProgress() async throws {
+        let comic = try makeComic(id: "pending-chapter-comic")
+        let chapterA = try makeChapter(uid: "uid-a", id: "chapter-a", title: "第1话", order: 1)
+        let chapterB = try makeChapter(uid: "uid-b", id: "chapter-b", title: "第2话", order: 2)
+        let imagesA = try (1...5).map { index in
+            try makeImage(uid: "page-a-\(index)", path: "/a/\(index).jpg")
+        }
+
+        defer { ReaderProgressStore.shared.clearProgress(for: comic.id) }
+        ReaderProgressStore.shared.clearProgress(for: comic.id)
+
+        let viewModel = ReaderViewModel(
+            comic: comic,
+            initialChapters: [chapterA, chapterB],
+            initialChapterIndex: 0,
+            initialChapterId: chapterA.id,
+            initialChapterOrder: chapterA.order
+        )
+        viewModel.chapters = [chapterA, chapterB]
+        viewModel.currentChapterIndex = 0
+        viewModel.images = imagesA
+        viewModel.currentChapterTitle = chapterA.title
+        viewModel.currentPageIndex = 3
+
+        // Swipe to chapter B, then close the reader while it is still loading.
+        viewModel.requestNextChapter()
+        for _ in 0..<4 { await Task.yield() }
+
+        XCTAssertEqual(
+            viewModel.currentChapterIndex,
+            0,
+            "A pending swipe must not move the displayed chapter before its images load"
+        )
+
+        viewModel.cancelOngoingWork()
+
+        XCTAssertEqual(viewModel.currentChapterIndex, 0)
+        // Navigation started after close is refused outright.
+        viewModel.requestNextChapter()
+        await Task.yield()
+        XCTAssertEqual(viewModel.currentChapterIndex, 0)
+
+        let progress = ReaderProgressStore.shared.progress(for: comic.id)
+        XCTAssertEqual(progress?.chapterId, chapterA.id)
+        XCTAssertEqual(progress?.chapterTitle, chapterA.title)
+        XCTAssertEqual(progress?.pageIndex, 3, "Progress must pair the displayed chapter with its own page")
+    }
+
+    func testLateChapterCompletionAfterCloseDoesNotOverwriteDisplayedProgress() async throws {
+        let comic = try makeComic(id: "late-chapter-comic")
+        let chapterA = try makeChapter(uid: "uid-late-a", id: "chapter-late-a", title: "第1话", order: 1)
+        let chapterB = try makeChapter(uid: "uid-late-b", id: "chapter-late-b", title: "第2话", order: 2)
+        let imagesA = try (1...4).map { try makeImage(uid: "late-a-\($0)", path: "/a/\($0).jpg") }
+        let imagesB = try (1...3).map { try makeImage(uid: "late-b-\($0)", path: "/b/\($0).jpg") }
+
+        defer { ReaderProgressStore.shared.clearProgress(for: comic.id) }
+        ReaderProgressStore.shared.clearProgress(for: comic.id)
+
+        let (fetchRequests, fetchContinuation) = AsyncStream<
+            CheckedContinuation<([ChapterImage], String), Error>
+        >.makeStream()
+        var requestIterator = fetchRequests.makeAsyncIterator()
+
+        let viewModel = ReaderViewModel(
+            comic: comic,
+            initialChapters: [chapterA, chapterB],
+            initialChapterIndex: 0,
+            initialChapterId: chapterA.id,
+            initialChapterOrder: chapterA.order,
+            chapterImagesFetcher: { _, _ in
+                try await withCheckedThrowingContinuation { continuation in
+                    fetchContinuation.yield(continuation)
+                }
+            }
+        )
+        viewModel.chapters = [chapterA, chapterB]
+        viewModel.currentChapterIndex = 0
+        viewModel.images = imagesA
+        viewModel.currentChapterTitle = chapterA.title
+        viewModel.currentPageIndex = 2
+
+        // Start swiping to chapter B, suspend in flight, then close reader.
+        viewModel.requestNextChapter()
+        let pendingFetch = await requestIterator.next()
+        viewModel.cancelOngoingWork()
+
+        // Complete the suspended fetch after closing with Chapter B images.
+        pendingFetch?.resume(returning: (imagesB, chapterB.title))
+        fetchContinuation.finish()
+        for _ in 0..<6 { await Task.yield() }
+
+        XCTAssertEqual(viewModel.currentChapterIndex, 0)
+        XCTAssertEqual(viewModel.currentChapterTitle, chapterA.title)
+        XCTAssertEqual(viewModel.images.map(\.uid), imagesA.map(\.uid))
+        XCTAssertEqual(viewModel.currentPageIndex, 2)
+
+        let savedAfterClose = ReaderProgressStore.shared.progress(for: comic.id)
+        XCTAssertEqual(savedAfterClose?.chapterId, chapterA.id)
+        XCTAssertEqual(savedAfterClose?.chapterTitle, chapterA.title)
+        XCTAssertEqual(savedAfterClose?.pageIndex, 2)
+
+        // When the reader remains open, a successful chapter load commits B cleanly.
+        let openViewModel = ReaderViewModel(
+            comic: comic,
+            initialChapters: [chapterA, chapterB],
+            initialChapterIndex: 0,
+            initialChapterId: chapterA.id,
+            initialChapterOrder: chapterA.order,
+            chapterImagesFetcher: { _, _ in (imagesB, chapterB.title) }
+        )
+        openViewModel.chapters = [chapterA, chapterB]
+        openViewModel.currentChapterIndex = 0
+        openViewModel.images = imagesA
+        openViewModel.currentChapterTitle = chapterA.title
+        openViewModel.currentPageIndex = 2
+
+        await openViewModel.goNextChapter()
+        XCTAssertEqual(openViewModel.currentChapterIndex, 1)
+        XCTAssertEqual(openViewModel.currentChapterTitle, chapterB.title)
+        XCTAssertEqual(openViewModel.currentPageIndex, 0)
+        openViewModel.persistProgressNow()
+
+        let committed = ReaderProgressStore.shared.progress(for: comic.id)
+        XCTAssertEqual(committed?.chapterId, chapterB.id)
+        XCTAssertEqual(committed?.pageIndex, 0)
+    }
+
     func testApplyUserScrollPageUpdatesIndexWithoutScrollTarget() throws {
         let comic = try makeComic(id: "scroll-comic")
         let chapter = try makeChapter(uid: "uid-s", id: "chapter-s", title: "第1话", order: 1)
