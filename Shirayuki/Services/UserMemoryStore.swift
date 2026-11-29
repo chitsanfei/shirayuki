@@ -13,18 +13,31 @@ nonisolated struct StoredMemoryProfile: Codable, Equatable, Sendable {
     var isAIGenerated: Bool
 }
 
+nonisolated enum MemoryGenerationOutcome: Equatable, Sendable {
+    case committed
+    case discarded
+    case failed
+}
+
+nonisolated enum MemoryTagAddOutcome: Equatable, Sendable {
+    case added
+    case empty
+    case tooLong(maxLength: Int)
+    case limitReached(maxCount: Int)
+}
+
 /// Owns the "Memory" feature: the LLM-generated portrait plus manual edits.
 @MainActor
 final class UserMemoryStore: ObservableObject {
     static let shared = UserMemoryStore()
 
+    nonisolated static let maximumTagLength = 24
+    nonisolated static let maximumTagsPerGroup = 12
     private static let profileKey = "memory.profile.v1"
     private static let strengthKey = "memory.recommendation.strength.v1"
     private static let autoRefreshKey = "memory.autoRefresh.enabled.v1"
     private static let lastGeneratedKey = "memory.lastGeneratedAt.v1"
     private static let lastAttemptKey = "memory.autoRefresh.lastAttempt.v1"
-    nonisolated static let maximumTagLength = 24
-    nonisolated static let maximumTagsPerList = 12
     static let defaultStrength: Double = 0.7
     static let autoRefreshInterval: TimeInterval = 24 * 60 * 60
     static let autoRefreshRetryInterval: TimeInterval = 60 * 60
@@ -230,21 +243,16 @@ final class UserMemoryStore: ObservableObject {
 
     // MARK: - LLM generation
 
-    enum GenerationOutcome: Equatable {
-        case committed
-        case superseded
-        case failed
-    }
-
     /// Sends the behavior digest to the configured model and stores the
     /// resulting portrait. Only the digest is sent — never credentials.
     @discardableResult
     func generate(
         behaviorDigest: String,
         languageName: String,
-        llmSettings: LLMSettingsStore
-    ) async -> GenerationOutcome {
-        guard !isGenerating else { return .superseded }
+        llmSettings: LLMSettingsStore,
+        transportOverride: (any AgentLLMTransport)? = nil
+    ) async -> MemoryGenerationOutcome {
+        guard !isGenerating else { return .discarded }
         guard let configuration = llmSettings.configuration,
               let apiKey = llmSettings.readAPIKey(),
               !apiKey.isEmpty else {
@@ -259,16 +267,21 @@ final class UserMemoryStore: ObservableObject {
         // win over the response, so remember which revision it was built from.
         let capturedRevision = profileRevision
 
-        let transportConfiguration = AgentLLMTransportConfiguration(
-            endpoint: configuration.requestURL,
-            model: configuration.model,
-            apiKey: apiKey
-        )
-        let transport: any AgentLLMTransport = switch configuration.provider {
-        case .openAICompatible:
-            OpenAIAgentTransport(configuration: transportConfiguration)
-        case .anthropicCompatible:
-            AnthropicAgentTransport(configuration: transportConfiguration)
+        let transport: any AgentLLMTransport
+        if let transportOverride {
+            transport = transportOverride
+        } else {
+            let transportConfiguration = AgentLLMTransportConfiguration(
+                endpoint: configuration.requestURL,
+                model: configuration.model,
+                apiKey: apiKey
+            )
+            transport = switch configuration.provider {
+            case .openAICompatible:
+                OpenAIAgentTransport(configuration: transportConfiguration)
+            case .anthropicCompatible:
+                AnthropicAgentTransport(configuration: transportConfiguration)
+            }
         }
 
         let existingLikes = profile?.likedTags.joined(separator: ", ") ?? "none"
@@ -295,7 +308,7 @@ final class UserMemoryStore: ObservableObject {
 
         do {
             let envelope = try await transport.complete(request)
-            guard capturedRevision == profileRevision else { return .superseded }
+            guard capturedRevision == profileRevision else { return .discarded }
             let learnedLikes = preferences.topLikedTags(limit: 8)
             let fallbackLikes = (profile?.likedTags.isEmpty == false ? profile?.likedTags : learnedLikes) ?? []
             guard let text = envelope.text,
@@ -305,30 +318,34 @@ final class UserMemoryStore: ObservableObject {
                       fallbackLikes: fallbackLikes,
                       fallbackDislikes: profile?.dislikedTags ?? []
                   ) else {
+                guard capturedRevision == profileRevision else { return .discarded }
                 lastErrorCode = "generation_failed"
                 return .failed
             }
             return commitGeneratedProfile(decoded, capturedRevision: capturedRevision)
+                ? .committed
+                : .discarded
         } catch let error as OpenAITransportError {
-            guard capturedRevision == profileRevision else { return .superseded }
+            guard capturedRevision == profileRevision else { return .discarded }
             lastErrorCode = error.code == .configurationRequired
                 ? "configuration_required"
                 : "generation_failed"
             return .failed
         } catch {
-            guard capturedRevision == profileRevision else { return .superseded }
+            guard capturedRevision == profileRevision else { return .discarded }
             lastErrorCode = "generation_failed"
             return .failed
         }
     }
 
     /// Commits a generated portrait unless the user saved or reset the profile
-    /// while the request was in flight. Reports whether this response was committed or superseded.
+    /// while the request was in flight. Returns whether it was committed.
+    @discardableResult
     func commitGeneratedProfile(
         _ generated: StoredMemoryProfile,
         capturedRevision: UInt64
-    ) -> GenerationOutcome {
-        guard capturedRevision == profileRevision else { return .superseded }
+    ) -> Bool {
+        guard capturedRevision == profileRevision else { return false }
         profile = generated
         persist(generated)
         lastGeneratedAt = Date()
@@ -337,7 +354,7 @@ final class UserMemoryStore: ObservableObject {
         }
         lastErrorCode = nil
         profileRevision &+= 1
-        return .committed
+        return true
     }
 
     /// Runs the LLM summary at most once per day when the user has opted in.
@@ -363,7 +380,7 @@ final class UserMemoryStore: ObservableObject {
         if let key = scopedKey(Self.lastAttemptKey) {
             defaults.set(now, forKey: key)
         }
-        await generate(
+        _ = await generate(
             behaviorDigest: behaviorDigest,
             languageName: languageName,
             llmSettings: llmSettings
@@ -422,6 +439,41 @@ final class UserMemoryStore: ObservableObject {
         return String(text[start...end])
     }
 
+    nonisolated static func addDraftTag(
+        _ draft: inout String,
+        to targetList: inout [String],
+        removingFrom oppositeList: inout [String]
+    ) -> MemoryTagAddOutcome {
+        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .empty }
+        guard trimmed.count <= maximumTagLength else {
+            return .tooLong(maxLength: maximumTagLength)
+        }
+        let key = FeedMemoryBias.normalize(trimmed)
+        guard !key.isEmpty else { return .empty }
+
+        let alreadyInTarget = targetList.contains { FeedMemoryBias.normalize($0) == key }
+        if !alreadyInTarget {
+            var distinctTargetKeys: Set<String> = []
+            for existing in targetList {
+                let normalized = FeedMemoryBias.normalize(existing)
+                if !normalized.isEmpty {
+                    distinctTargetKeys.insert(normalized)
+                }
+            }
+            if distinctTargetKeys.count >= maximumTagsPerGroup {
+                return .limitReached(maxCount: maximumTagsPerGroup)
+            }
+        }
+
+        oppositeList.removeAll { FeedMemoryBias.normalize($0) == key }
+        if !alreadyInTarget {
+            targetList.append(trimmed)
+        }
+        draft = ""
+        return .added
+    }
+
     nonisolated static func sanitizedTags(_ tags: [String]) -> [String] {
         var seen: Set<String> = []
         var result: [String] = []
@@ -432,7 +484,7 @@ final class UserMemoryStore: ObservableObject {
             guard !key.isEmpty, !seen.contains(key) else { continue }
             seen.insert(key)
             result.append(trimmed)
-            if result.count >= maximumTagsPerList { break }
+            if result.count >= maximumTagsPerGroup { break }
         }
         return result
     }

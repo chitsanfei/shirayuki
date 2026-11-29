@@ -12,7 +12,36 @@ final class ProfileViewModel: ObservableViewModel {
     @Published var totalPages = 1
     @Published var userProfile: UserProfileResponse?
 
-    init() {
+    private let appState: AppState
+    private let profileFetcher: @Sendable () async throws -> UserProfileResponse
+    private let favoritesFetcher: @Sendable (Int, ComicSortType) async throws -> ComicsList
+    private let punchInAction: @Sendable (UInt64) async throws -> Void
+    private var observedSessionGeneration: UInt64
+    private var sessionCancellable: AnyCancellable?
+
+    init(
+        appState: AppState = .shared,
+        profileFetcher: @escaping @Sendable () async throws -> UserProfileResponse = {
+            try await PicaAPIService.shared.fetchUserProfile()
+        },
+        favoritesFetcher: @escaping @Sendable (Int, ComicSortType) async throws -> ComicsList = { page, sort in
+            try await PicaAPIService.shared.fetchFavoriteComics(page: page, sort: sort)
+        },
+        punchInAction: @escaping @Sendable (UInt64) async throws -> Void = { generation in
+            try await PicaAPIService.shared.punchIn(generation: generation)
+        }
+    ) {
+        self.appState = appState
+        self.profileFetcher = profileFetcher
+        self.favoritesFetcher = favoritesFetcher
+        self.punchInAction = punchInAction
+        self.observedSessionGeneration = appState.sessionGeneration
+        self.sessionCancellable = appState.$sessionGeneration
+            .sink { [weak self] generation in
+                guard let self, self.observedSessionGeneration != generation else { return }
+                self.observedSessionGeneration = generation
+                self.resetForSessionChange()
+            }
         #if DEBUG
         if ScreenshotMockMode.isEnabled {
             self.userProfile = ScreenshotMockFixtures.userProfile
@@ -23,17 +52,24 @@ final class ProfileViewModel: ObservableViewModel {
     }
 
     nonisolated deinit {}
+
+    private func resetForSessionChange() {
+        userProfile = nil
+        favorites = []
+        favoriteTotalCount = nil
+        currentPage = 1
+        totalPages = 1
+        errorMessage = nil
+        isLoading = false
+    }
     
     func loadProfile() async {
-        guard let generation = AppState.shared.authenticatedSessionGeneration else { return }
-        isLoading = true
-        errorMessage = nil
-        defer { isLoading = false }
-
         #if DEBUG
         if HomeUITestFixtures.isEnabled {
+            isLoading = true
+            errorMessage = nil
+            defer { isLoading = false }
             await HomeUITestFixtures.ensureImagesSeeded()
-            guard AppState.shared.authenticatedSessionGeneration == generation else { return }
             userProfile = HomeUITestFixtures.userProfile
             favorites = HomeUITestFixtures.comics
             favoriteTotalCount = HomeUITestFixtures.comics.count
@@ -42,6 +78,7 @@ final class ProfileViewModel: ObservableViewModel {
             return
         }
         if ScreenshotMockMode.isEnabled {
+            errorMessage = nil
             userProfile = ScreenshotMockFixtures.userProfile
             favorites = ScreenshotMockFixtures.recommendedComics
             favoriteTotalCount = ScreenshotMockFixtures.recommendedComics.count
@@ -50,9 +87,21 @@ final class ProfileViewModel: ObservableViewModel {
             return
         }
         #endif
+
+        guard appState.isLoggedIn else { return }
+        let sessionGeneration = appState.sessionGeneration
+        isLoading = true
+        errorMessage = nil
+        defer {
+            if appState.sessionGeneration == sessionGeneration {
+                isLoading = false
+            }
+        }
         
-        let profileTask = Task { try await PicaAPIService.shared.fetchUserProfile(generation: generation) }
-        let favoritesTask = Task { try await PicaAPIService.shared.fetchFavoriteComics(page: 1, sort: .dd) }
+        let profileFetcher = self.profileFetcher
+        let favoritesFetcher = self.favoritesFetcher
+        let profileTask = Task { try await profileFetcher() }
+        let favoritesTask = Task { try await favoritesFetcher(1, .dd) }
         defer {
             profileTask.cancel()
             favoritesTask.cancel()
@@ -62,24 +111,24 @@ final class ProfileViewModel: ObservableViewModel {
 
         do {
             let fetchedProfile = try await profileTask.value
-            guard AppState.shared.authenticatedSessionGeneration == generation else { return }
+            guard appState.isCurrentAuthenticatedSession(sessionGeneration) else { return }
             userProfile = fetchedProfile
-            AppState.shared.syncAccountProfile(fetchedProfile, generation: generation)
+            syncAppAccountScopeIfNeeded(fetchedProfile, sessionGeneration: sessionGeneration)
         } catch {
-            guard AppState.shared.authenticatedSessionGeneration == generation else { return }
+            guard appState.isCurrentAuthenticatedSession(sessionGeneration) else { return }
             userProfile = nil
             resolvedError = error.localizedDescription
         }
 
         do {
             let favoritesList = try await favoritesTask.value
-            guard AppState.shared.authenticatedSessionGeneration == generation else { return }
+            guard appState.isCurrentAuthenticatedSession(sessionGeneration) else { return }
             favorites = favoritesList.docs
             favoriteTotalCount = favoritesList.total
             currentPage = favoritesList.page
             totalPages = favoritesList.pages
         } catch {
-            guard AppState.shared.authenticatedSessionGeneration == generation else { return }
+            guard appState.isCurrentAuthenticatedSession(sessionGeneration) else { return }
             favorites = []
             favoriteTotalCount = nil
             currentPage = 1
@@ -87,23 +136,27 @@ final class ProfileViewModel: ObservableViewModel {
             resolvedError = resolvedError ?? error.localizedDescription
         }
 
+        guard appState.isCurrentAuthenticatedSession(sessionGeneration) else { return }
         errorMessage = resolvedError
     }
     
     func loadUserProfile() async {
-        guard let generation = AppState.shared.authenticatedSessionGeneration else { return }
+        guard appState.isLoggedIn else { return }
+        let sessionGeneration = appState.sessionGeneration
         do {
-            let fetchedProfile = try await PicaAPIService.shared.fetchUserProfile(generation: generation)
-            guard AppState.shared.authenticatedSessionGeneration == generation else { return }
+            let fetchedProfile = try await profileFetcher()
+            guard appState.isCurrentAuthenticatedSession(sessionGeneration) else { return }
             userProfile = fetchedProfile
-            AppState.shared.syncAccountProfile(fetchedProfile, generation: generation)
+            syncAppAccountScopeIfNeeded(fetchedProfile, sessionGeneration: sessionGeneration)
         } catch {
-            guard AppState.shared.authenticatedSessionGeneration == generation else { return }
+            guard appState.isCurrentAuthenticatedSession(sessionGeneration) else { return }
             handleError(error)
         }
     }
     
     func loadFavorites(reset: Bool = false) async {
+        guard appState.isLoggedIn else { return }
+        let sessionGeneration = appState.sessionGeneration
         if reset {
             currentPage = 1
             favorites = []
@@ -112,12 +165,14 @@ final class ProfileViewModel: ObservableViewModel {
         
         isLoading = true
         errorMessage = nil
-        defer { isLoading = false }
+        defer {
+            if appState.sessionGeneration == sessionGeneration {
+                isLoading = false
+            }
+        }
         do {
-            let result = try await PicaAPIService.shared.fetchFavoriteComics(
-                page: currentPage,
-                sort: .dd
-            )
+            let result = try await favoritesFetcher(currentPage, .dd)
+            guard appState.isCurrentAuthenticatedSession(sessionGeneration) else { return }
             favoriteTotalCount = result.total
             if reset {
                 favorites = result.docs
@@ -126,6 +181,7 @@ final class ProfileViewModel: ObservableViewModel {
             }
             totalPages = result.pages
         } catch {
+            guard appState.isCurrentAuthenticatedSession(sessionGeneration) else { return }
             handleError(error)
         }
     }
@@ -137,21 +193,33 @@ final class ProfileViewModel: ObservableViewModel {
     }
     
     func punchIn() async {
-        guard let generation = AppState.shared.authenticatedSessionGeneration else { return }
+        guard appState.isLoggedIn else { return }
+        let sessionGeneration = appState.sessionGeneration
         do {
-            try await PicaAPIService.shared.punchIn(generation: generation)
-            guard AppState.shared.authenticatedSessionGeneration == generation else { return }
-            let fetchedProfile = try await PicaAPIService.shared.fetchUserProfile(generation: generation)
-            guard AppState.shared.authenticatedSessionGeneration == generation else { return }
+            try await punchInAction(sessionGeneration)
+            guard appState.isCurrentAuthenticatedSession(sessionGeneration) else { return }
+            let fetchedProfile = try await profileFetcher()
+            guard appState.isCurrentAuthenticatedSession(sessionGeneration) else { return }
             userProfile = fetchedProfile
-            AppState.shared.syncAccountProfile(fetchedProfile, generation: generation)
+            syncAppAccountScopeIfNeeded(fetchedProfile, sessionGeneration: sessionGeneration)
         } catch {
-            guard AppState.shared.authenticatedSessionGeneration == generation else { return }
+            guard appState.isCurrentAuthenticatedSession(sessionGeneration) else { return }
             handleError(error)
         }
     }
 
     func logout() {
-        AppState.shared.logout()
+        appState.logout()
+    }
+
+    private func syncAppAccountScopeIfNeeded(
+        _ profile: UserProfileResponse,
+        sessionGeneration: UInt64
+    ) {
+        guard appState.isCurrentAuthenticatedSession(sessionGeneration),
+              appState.userProfile?.user.id != profile.user.id else {
+            return
+        }
+        appState.commitFetchedUserProfile(profile, forSessionGeneration: sessionGeneration)
     }
 }

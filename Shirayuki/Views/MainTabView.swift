@@ -53,9 +53,13 @@ struct MainTabView: View {
             }
             .onChange(of: scenePhase) { _, phase in
                 guard phase == .active else { return }
-                Task { await autoRefreshMemoryIfNeeded() }
+                Task {
+                    await appState.ensureUserProfileLoadedIfNeeded()
+                    await autoRefreshMemoryIfNeeded()
+                }
             }
             .task {
+                await appState.ensureUserProfileLoadedIfNeeded()
                 await autoRefreshMemoryIfNeeded()
             }
             .onChange(of: navigation.requestedTab) { _, _ in

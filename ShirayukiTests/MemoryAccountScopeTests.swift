@@ -109,15 +109,15 @@ final class MemoryAccountScopeTests: XCTestCase {
             model: "model",
             isAIGenerated: true
         )
-        XCTAssertEqual(
-            memory.commitGeneratedProfile(generated, capturedRevision: capturedRevision), .superseded,
+        XCTAssertFalse(
+            memory.commitGeneratedProfile(generated, capturedRevision: capturedRevision),
             "A response captured before the user saved must not overwrite the edit"
         )
         XCTAssertEqual(memory.profile?.summary, "用户保存的画像")
 
         // An unchanged profile still accepts a successful response.
-        XCTAssertEqual(
-            memory.commitGeneratedProfile(generated, capturedRevision: memory.profileRevision), .committed
+        XCTAssertTrue(
+            memory.commitGeneratedProfile(generated, capturedRevision: memory.profileRevision)
         )
         XCTAssertEqual(memory.profile?.summary, "AI 生成的画像")
     }
@@ -142,14 +142,333 @@ final class MemoryAccountScopeTests: XCTestCase {
         let resetRevision = memory.profileRevision
         memory.reset()
         XCTAssertGreaterThan(memory.profileRevision, resetRevision)
-        XCTAssertEqual(memory.commitGeneratedProfile(generated, capturedRevision: resetRevision), .superseded)
+        XCTAssertFalse(memory.commitGeneratedProfile(generated, capturedRevision: resetRevision))
         XCTAssertNil(memory.profile, "A response from before the reset must not restore the portrait")
 
         memory.saveManual(summary: "新账号画像", likedTags: ["日常"], dislikedTags: [])
         let switchRevision = memory.profileRevision
         memory.applyAccountScope("account-other")
         XCTAssertGreaterThan(memory.profileRevision, switchRevision)
-        XCTAssertEqual(memory.commitGeneratedProfile(generated, capturedRevision: switchRevision), .superseded)
+        XCTAssertFalse(memory.commitGeneratedProfile(generated, capturedRevision: switchRevision))
         XCTAssertNil(memory.profile, "A generation started for another account must not commit here")
+    }
+
+    func testStaleAppStateProfileFetchFromEarlierSessionIsDiscarded() async throws {
+        let (defaults, suiteName) = makeDefaults("appstate-session-gen")
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let feed = FeedPreferenceStore(defaults: defaults)
+        let memory = UserMemoryStore(defaults: defaults, preferences: feed)
+        memory.applyAccountScope("account-a")
+        feed.applyAccountScope("account-a")
+        memory.saveManual(summary: "A 的私密画像", likedTags: ["治愈"], dislikedTags: [])
+        feed.markFavorite(comicID: "comic-a", tags: ["治愈"])
+        memory.applyAccountScope(nil)
+        feed.applyAccountScope(nil)
+
+        let (profileRequests, profileContinuations) = AsyncStream<
+            CheckedContinuation<UserProfileResponse, Error>
+        >.makeStream()
+        var requestIterator = profileRequests.makeAsyncIterator()
+
+        let appState = AppState(
+            forTestingWithInitialToken: "token-a",
+            memoryStore: memory,
+            preferenceStore: feed,
+            login: { username, _ in "token-\(username)" },
+            fetchProfile: {
+                try await withCheckedThrowingContinuation { continuation in
+                    profileContinuations.yield(continuation)
+                }
+            }
+        )
+
+        // Start a profile fetch in session A and suspend it.
+        let loadATask = Task { await appState.loadUserProfile() }
+        guard let continuationA = await requestIterator.next() else {
+            return XCTFail("Expected profile request for session A")
+        }
+
+        // Switch sessions: logout A and log in as B before A's request returns.
+        appState.logout()
+        let loginBTask = Task {
+            try await appState.login(username: "account-b", password: "secret")
+        }
+        guard let continuationB = await requestIterator.next() else {
+            return XCTFail("Expected profile request for session B")
+        }
+        continuationB.resume(returning: makeUserProfile(id: "account-b", name: "User B"))
+        try await loginBTask.value
+
+        XCTAssertEqual(appState.userProfile?.user.id, "account-b")
+        XCTAssertNil(memory.profile)
+        XCTAssertFalse(feed.isFavorited("comic-a"))
+
+        // Now resume stale request A; it must not rebind B's stores to A.
+        continuationA.resume(returning: makeUserProfile(id: "account-a", name: "User A"))
+        await loadATask.value
+
+        XCTAssertEqual(appState.userProfile?.user.id, "account-b")
+        XCTAssertNil(memory.profile, "Stale session A profile must never reload A's portrait into B's session")
+        XCTAssertEqual(memory.promptContext, "")
+        XCTAssertFalse(feed.isFavorited("comic-a"))
+    }
+
+    func testRecoveredSessionRetriesProfileWithBackoffAndKeepsStoresUnboundUntilVerified() async throws {
+        let (defaults, suiteName) = makeDefaults("appstate-profile-retry")
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let feed = FeedPreferenceStore(defaults: defaults)
+        let memory = UserMemoryStore(defaults: defaults, preferences: feed)
+        memory.applyAccountScope("account-retry")
+        feed.applyAccountScope("account-retry")
+        memory.saveManual(summary: "重试用户的私密画像", likedTags: ["悬疑"], dislikedTags: [])
+        memory.applyAccountScope(nil)
+        feed.applyAccountScope(nil)
+
+        actor ProfileAttemptCoordinator {
+            private var attempts = 0
+            private let completionContinuation: AsyncStream<Void>.Continuation
+
+            init(completionContinuation: AsyncStream<Void>.Continuation) {
+                self.completionContinuation = completionContinuation
+            }
+
+            func nextResponse() throws -> UserProfileResponse {
+                attempts += 1
+                if attempts == 1 {
+                    throw APIError.networkError(URLError(.timedOut))
+                }
+                completionContinuation.yield(())
+                return UserProfileResponse(user: UserProfile(id: "account-retry", name: "Retry User"))
+            }
+        }
+
+        let (retrySignals, retryContinuation) = AsyncStream<Void>.makeStream()
+        var retryIterator = retrySignals.makeAsyncIterator()
+        let coordinator = ProfileAttemptCoordinator(completionContinuation: retryContinuation)
+
+        let appState = AppState(
+            memoryStore: memory,
+            preferenceStore: feed,
+            retryBaseDelayNanoseconds: 1_000_000,
+            login: { _, _ in "recovered-token" },
+            fetchProfile: { try await coordinator.nextResponse() }
+        )
+
+        try await appState.simulateSessionRecoveryLoginForTesting(username: "u", password: "p")
+
+        // Immediately after token recovery succeeds without profile: logged in,
+        // profile still nil, stores remain unbound, and backoff retry is scheduled.
+        XCTAssertTrue(appState.isLoggedIn)
+        XCTAssertNil(appState.userProfile)
+        XCTAssertNil(memory.profile)
+        XCTAssertEqual(memory.promptContext, "")
+        XCTAssertTrue(appState.hasPendingProfileRetry)
+
+        _ = await retryIterator.next()
+        for _ in 0..<4 { await Task.yield() }
+
+        XCTAssertEqual(appState.userProfile?.user.id, "account-retry")
+        XCTAssertEqual(memory.profile?.summary, "重试用户的私密画像")
+        XCTAssertNil(appState.errorMessage)
+        XCTAssertFalse(appState.hasPendingProfileRetry)
+    }
+
+    func testStaleProfileViewModelResponsesDoNotRebindGlobalSessionScope() async throws {
+        let (defaults, suiteName) = makeDefaults("profile-vm-session")
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let feed = FeedPreferenceStore(defaults: defaults)
+        let memory = UserMemoryStore(defaults: defaults, preferences: feed)
+        memory.applyAccountScope("account-a")
+        memory.saveManual(summary: "A 的记忆", likedTags: ["日常"], dislikedTags: [])
+        memory.applyAccountScope(nil)
+
+        let appState = AppState(
+            forTestingWithInitialToken: "token-a",
+            memoryStore: memory,
+            preferenceStore: feed,
+            login: { username, _ in "token-\(username)" },
+            fetchProfile: { UserProfileResponse(user: UserProfile(id: "account-b", name: "B")) }
+        )
+
+        let (profileRequests, profileContinuations) = AsyncStream<
+            CheckedContinuation<UserProfileResponse, Error>
+        >.makeStream()
+        var profileIterator = profileRequests.makeAsyncIterator()
+
+        let profileVM = ProfileViewModel(
+            appState: appState,
+            profileFetcher: {
+                try await withCheckedThrowingContinuation { continuation in
+                    profileContinuations.yield(continuation)
+                }
+            },
+            favoritesFetcher: { _, _ in
+                ComicsList(docs: [], limit: 20, page: 1, pages: 1, total: 0)
+            },
+            punchInAction: { _ in }
+        )
+
+        let loadATask = Task { await profileVM.loadUserProfile() }
+        guard let staleProfileContinuation = await profileIterator.next() else {
+            return XCTFail("Expected ProfileViewModel fetch in session A")
+        }
+
+        let punchATask = Task { await profileVM.punchIn() }
+        guard let stalePunchProfileContinuation = await profileIterator.next() else {
+            return XCTFail("Expected ProfileViewModel punch-in fetch in session A")
+        }
+
+        try await appState.login(username: "account-b", password: "pw")
+        XCTAssertEqual(appState.userProfile?.user.id, "account-b")
+
+        staleProfileContinuation.resume(returning: makeUserProfile(id: "account-a", name: "User A"))
+        stalePunchProfileContinuation.resume(returning: makeUserProfile(id: "account-a", name: "User A"))
+        await loadATask.value
+        await punchATask.value
+
+        XCTAssertEqual(appState.userProfile?.user.id, "account-b")
+        XCTAssertNil(profileVM.userProfile)
+        XCTAssertNil(memory.profile)
+    }
+
+    func testDraftTagValidationRejectsOverlongAndThirteenthTagWhileKeepingDraftAndAllowingMoves() {
+        var liked: [String] = []
+        var disliked: [String] = ["悬疑"]
+
+        // 25 characters exceeds the 24-char store limit and must retain draft text.
+        var overlongDraft = String(repeating: "a", count: UserMemoryStore.maximumTagLength + 1)
+        XCTAssertEqual(
+            UserMemoryStore.addDraftTag(&overlongDraft, to: &liked, removingFrom: &disliked),
+            .tooLong(maxLength: UserMemoryStore.maximumTagLength)
+        )
+        XCTAssertEqual(overlongDraft.count, UserMemoryStore.maximumTagLength + 1)
+        XCTAssertTrue(liked.isEmpty)
+
+        // Exact 24 characters is valid and clears the draft.
+        var maxLengthDraft = String(repeating: "b", count: UserMemoryStore.maximumTagLength)
+        XCTAssertEqual(
+            UserMemoryStore.addDraftTag(&maxLengthDraft, to: &liked, removingFrom: &disliked),
+            .added
+        )
+        XCTAssertEqual(maxLengthDraft, "")
+        XCTAssertEqual(liked.count, 1)
+
+        // Moving an existing tag from disliked to liked moves it cleanly.
+        var moveDraft = "悬疑"
+        XCTAssertEqual(
+            UserMemoryStore.addDraftTag(&moveDraft, to: &liked, removingFrom: &disliked),
+            .added
+        )
+        XCTAssertEqual(moveDraft, "")
+        XCTAssertTrue(disliked.isEmpty)
+        XCTAssertEqual(liked.count, 2)
+
+        // Fill up to the 12-tag limit, then verify the 13th distinct tag is rejected.
+        for index in 3...UserMemoryStore.maximumTagsPerGroup {
+            var draft = "tag-\(index)"
+            XCTAssertEqual(
+                UserMemoryStore.addDraftTag(&draft, to: &liked, removingFrom: &disliked),
+                .added
+            )
+        }
+        XCTAssertEqual(liked.count, UserMemoryStore.maximumTagsPerGroup)
+
+        var thirteenthDraft = "tag-13"
+        XCTAssertEqual(
+            UserMemoryStore.addDraftTag(&thirteenthDraft, to: &liked, removingFrom: &disliked),
+            .limitReached(maxCount: UserMemoryStore.maximumTagsPerGroup)
+        )
+        XCTAssertEqual(thirteenthDraft, "tag-13")
+        XCTAssertEqual(liked.count, UserMemoryStore.maximumTagsPerGroup)
+    }
+
+    func testSupersededMemoryGenerationReturnsDiscardedInsteadOfCommitted() async {
+        let (defaults, suiteName) = makeDefaults("memory-generation-outcome")
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let feed = FeedPreferenceStore(defaults: defaults)
+        let memory = UserMemoryStore(defaults: defaults, preferences: feed)
+        memory.applyAccountScope("account-outcome")
+        memory.saveManual(summary: "准备重置", likedTags: ["治愈"], dislikedTags: [])
+
+        let llmSettings = LLMSettingsStore(defaults: defaults)
+        XCTAssertEqual(
+            llmSettings.apply(
+                provider: .openAICompatible,
+                model: "deepseek-chat",
+                baseURL: "https://example.invalid",
+                apiKey: "test-key",
+                privacyConfirmed: true
+            ),
+            .applied
+        )
+        defer { _ = llmSettings.clearAPIKey() }
+
+        let (transportRequests, transportContinuations) = AsyncStream<
+            CheckedContinuation<AgentAssistantEnvelope, Error>
+        >.makeStream()
+        var requestIterator = transportRequests.makeAsyncIterator()
+
+        final class MockSuspendedTransport: AgentLLMTransport, @unchecked Sendable {
+            let yield: @Sendable (CheckedContinuation<AgentAssistantEnvelope, Error>) -> Void
+            init(yield: @escaping @Sendable (CheckedContinuation<AgentAssistantEnvelope, Error>) -> Void) {
+                self.yield = yield
+            }
+            func complete(_ request: AgentTransportRequest) async throws -> AgentAssistantEnvelope {
+                try await withCheckedThrowingContinuation { continuation in
+                    yield(continuation)
+                }
+            }
+        }
+
+        let transport = MockSuspendedTransport { transportContinuations.yield($0) }
+        let discardedTask = Task {
+            await memory.generate(
+                behaviorDigest: "likes 治愈",
+                languageName: "Simplified Chinese",
+                llmSettings: llmSettings,
+                transportOverride: transport
+            )
+        }
+        guard let firstContinuation = await requestIterator.next() else {
+            return XCTFail("Expected in-flight transport call")
+        }
+
+        memory.reset()
+        firstContinuation.resume(returning: AgentAssistantEnvelope(
+            text: #"{"summary":"过期画像","liked_tags":["治愈"],"disliked_tags":[]}"#,
+            toolCalls: []
+        ))
+        let discardedOutcome = await discardedTask.value
+        XCTAssertEqual(discardedOutcome, .discarded)
+        XCTAssertNil(memory.profile)
+        XCTAssertNil(memory.lastErrorCode)
+
+        // When nothing supersedes it, generation commits and returns .committed.
+        let committedTask = Task {
+            await memory.generate(
+                behaviorDigest: "likes 治愈",
+                languageName: "Simplified Chinese",
+                llmSettings: llmSettings,
+                transportOverride: transport
+            )
+        }
+        guard let secondContinuation = await requestIterator.next() else {
+            return XCTFail("Expected second transport call")
+        }
+        secondContinuation.resume(returning: AgentAssistantEnvelope(
+            text: #"{"summary":"新生成的画像","liked_tags":["日常"],"disliked_tags":[]}"#,
+            toolCalls: []
+        ))
+        let committedOutcome = await committedTask.value
+        XCTAssertEqual(committedOutcome, .committed)
+        XCTAssertEqual(memory.profile?.summary, "新生成的画像")
+    }
+
+    private func makeUserProfile(id: String, name: String) -> UserProfileResponse {
+        UserProfileResponse(user: UserProfile(id: id, name: name))
     }
 }

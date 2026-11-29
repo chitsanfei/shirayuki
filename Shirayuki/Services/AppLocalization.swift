@@ -520,6 +520,18 @@ nonisolated private enum AppLocalizationCatalog {
             .english: "Tag name",
             .japanese: "タグ名"
         ],
+        "memory.tags.tooLong": [
+            .simplifiedChinese: "单个标签最多 %d 个字符",
+            .traditionalChinese: "單個標籤最多 %d 個字元",
+            .english: "Tags must be %d characters or fewer",
+            .japanese: "タグは%d文字以内で入力してください"
+        ],
+        "memory.tags.limitReached": [
+            .simplifiedChinese: "每组最多添加 %d 个标签",
+            .traditionalChinese: "每組最多新增 %d 個標籤",
+            .english: "You can add at most %d tags per group",
+            .japanese: "タグは各グループ最大%d個までです"
+        ],
         "memory.autoRefresh": [
             .simplifiedChinese: "自动总结",
             .traditionalChinese: "自動總結",
@@ -699,24 +711,6 @@ nonisolated private enum AppLocalizationCatalog {
             .traditionalChinese: "會清除標籤權重與 AI 畫像，收藏本身不受影響。",
             .english: "Clears tag weights and the AI portrait. Your saved comics stay.",
             .japanese: "タグの重みと AI プロフィールを消去します。保存した漫画は残ります。"
-        ],
-        "memory.tag.empty": [
-            .simplifiedChinese: "请输入标签。",
-            .traditionalChinese: "請輸入標籤。",
-            .english: "Enter a tag first.",
-            .japanese: "タグを入力してください。"
-        ],
-        "memory.tag.tooLong": [
-            .simplifiedChinese: "标签最多可输入 %d 个字符。",
-            .traditionalChinese: "標籤最多可輸入 %d 個字元。",
-            .english: "Tags can have at most %d characters.",
-            .japanese: "タグは %d 文字以内で入力してください。"
-        ],
-        "memory.tag.tooMany": [
-            .simplifiedChinese: "每个列表最多可添加 %d 个不同的标签。",
-            .traditionalChinese: "每個清單最多可新增 %d 個不同的標籤。",
-            .english: "Each list can have at most %d distinct tags.",
-            .japanese: "各リストに追加できる異なるタグは最大 %d 個です。"
         ],
         "memory.error.config": [
             .simplifiedChinese: "请先在设置里配置模型与 API Key。",

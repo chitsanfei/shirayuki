@@ -571,42 +571,34 @@ struct MemorySettingsView: View {
     }
 
     private func addLikedTag() {
-        guard let tag = validatedTag(newLikedTag, in: likedTags) else { return }
-        let key = FeedMemoryBias.normalize(tag)
-        dislikedTags.removeAll { FeedMemoryBias.normalize($0) == key }
-        if !likedTags.contains(where: { FeedMemoryBias.normalize($0) == key }) {
-            likedTags.append(tag)
-        }
-        newLikedTag = ""
+        handleTagAddOutcome(
+            UserMemoryStore.addDraftTag(
+                &newLikedTag,
+                to: &likedTags,
+                removingFrom: &dislikedTags
+            )
+        )
     }
 
     private func addDislikedTag() {
-        guard let tag = validatedTag(newDislikedTag, in: dislikedTags) else { return }
-        let key = FeedMemoryBias.normalize(tag)
-        likedTags.removeAll { FeedMemoryBias.normalize($0) == key }
-        if !dislikedTags.contains(where: { FeedMemoryBias.normalize($0) == key }) {
-            dislikedTags.append(tag)
-        }
-        newDislikedTag = ""
+        handleTagAddOutcome(
+            UserMemoryStore.addDraftTag(
+                &newDislikedTag,
+                to: &dislikedTags,
+                removingFrom: &likedTags
+            )
+        )
     }
 
-    private func validatedTag(_ draft: String, in tags: [String]) -> String? {
-        let tag = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !tag.isEmpty else {
-            showToast(localization.text("memory.tag.empty"))
-            return nil
+    private func handleTagAddOutcome(_ outcome: MemoryTagAddOutcome) {
+        switch outcome {
+        case .added, .empty:
+            break
+        case .tooLong(let maxLength):
+            showToast(localization.text("memory.tags.tooLong", maxLength))
+        case .limitReached(let maxCount):
+            showToast(localization.text("memory.tags.limitReached", maxCount))
         }
-        guard tag.count <= UserMemoryStore.maximumTagLength else {
-            showToast(localization.text("memory.tag.tooLong", UserMemoryStore.maximumTagLength))
-            return nil
-        }
-        let distinctTags = Set(tags.map(FeedMemoryBias.normalize))
-        guard distinctTags.contains(FeedMemoryBias.normalize(tag))
-                || distinctTags.count < UserMemoryStore.maximumTagsPerList else {
-            showToast(localization.text("memory.tag.tooMany", UserMemoryStore.maximumTagsPerList))
-            return nil
-        }
-        return tag
     }
 
     private func removeTag(_ tag: String) {
