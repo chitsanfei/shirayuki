@@ -31,13 +31,17 @@ final class ScreenshotCaptureUITests: XCTestCase {
         // 1. 首页 - 推荐
         waitUntil(element(app, id: "feedPage.mock-comic-1"), predicate: "exists == true", timeout: 15)
         waitUntil(element(app, id: "feedBottomChrome"), predicate: "exists == true", timeout: 8)
-        capture(name: "iphone-recommended.png", settleSeconds: 0.9)
+        capture(app, name: "iphone-recommended.png", settleSeconds: 0.9)
 
         // 2. 首页 - 最新
         tapModeChip(app, chipID: "homeModeChip.latest")
-        waitUntil(element(app, id: "homeGridSectionTitle"), predicate: "exists == true AND value == 'latest'", timeout: 10)
+        waitUntil(
+            app.staticTexts.matching(identifier: "homeGridSectionTitle").firstMatch,
+            predicate: "exists == true AND value == 'latest'",
+            timeout: 10
+        )
         waitUntil(element(app, id: "comicGridCard.mock-comic-2"), predicate: "exists == true", timeout: 8)
-        capture(name: "iphone-latest.png", settleSeconds: 0.9)
+        capture(app, name: "iphone-latest.png", settleSeconds: 0.9)
 
         // 3. 分类
         tapModeChip(app, chipID: "homeModeChip.categories")
@@ -45,24 +49,22 @@ final class ScreenshotCaptureUITests: XCTestCase {
         waitUntil(element(app, id: "categoryGridCard.mock-cat-1"), predicate: "exists == true", timeout: 8)
         waitUntil(element(app, id: "categoryGridCard.mock-cat-2"), predicate: "exists == true", timeout: 5)
         waitUntil(element(app, id: "categoryGridCard.mock-cat-3"), predicate: "exists == true", timeout: 5)
-        capture(name: "iphone-categories.png", settleSeconds: 0.9)
+        capture(app, name: "iphone-categories.png", settleSeconds: 0.9)
 
         // 4. 我的
         selectRootTab(app, index: 2, fallbackID: "glassTabBar.profile")
         waitUntil(element(app, id: "profileHeaderCard"), predicate: "exists == true", timeout: 10)
         waitUntil(element(app, id: "profileHeaderAvatar"), predicate: "exists == true", timeout: 6)
-        capture(name: "iphone-profile.png", settleSeconds: 0.9)
+        capture(app, name: "iphone-profile.png", settleSeconds: 0.9)
 
         // 5. 设置
         let settingsButton = app.buttons.matching(identifier: "profileSettingsButton").firstMatch
         safeTap(settingsButton, in: app, timeout: 15)
         waitUntil(element(app, id: "settingsSheet"), predicate: "exists == true", timeout: 10)
         waitUntil(app.buttons["memorySettingsLink"], predicate: "exists == true", timeout: 10)
-        capture(name: "iphone-settings.png", settleSeconds: 0.7)
+        capture(app, name: "iphone-settings.png", settleSeconds: 0.7)
 
-        let doneButton = app.buttons.matching(identifier: "settingsDoneButton").firstMatch
-        safeTap(doneButton, in: app, timeout: 12)
-        waitUntil(element(app, id: "settingsSheet"), predicate: "exists == false", timeout: 10)
+        dismissSettingsSheet(app)
 
         // 6. 漫画阅读器 (返回首页推荐 -> 立即阅读)
         selectRootTab(app, index: 0, fallbackID: "glassTabBar.home")
@@ -75,7 +77,7 @@ final class ScreenshotCaptureUITests: XCTestCase {
         let firstPage = element(app, id: "readerZoomPage.0")
         waitUntil(readerSurface, predicate: "exists == true", timeout: 10)
         waitUntil(firstPage, predicate: "exists == true", timeout: 10)
-        capture(name: "iphone-reader.png", settleSeconds: 0.9)
+        capture(app, name: "iphone-reader.png", settleSeconds: 0.9)
     }
 
     private nonisolated static func snapshotFrame(_ element: XCUIElement) -> CGRect? {
@@ -208,6 +210,15 @@ final class ScreenshotCaptureUITests: XCTestCase {
             )
             return
         }
+        if format == "exists == false", let element = object as? XCUIElement {
+            XCTAssertTrue(
+                element.waitForNonExistence(timeout: timeout),
+                "Predicate timed out: \(format)",
+                file: file,
+                line: line
+            )
+            return
+        }
         let predicate: NSPredicate
         if format.contains("isHittable") {
             predicate = NSPredicate { evaluatedObject, _ in
@@ -285,14 +296,40 @@ final class ScreenshotCaptureUITests: XCTestCase {
     }
 
     @MainActor
+    private func dismissSettingsSheet(_ app: XCUIApplication) {
+        let settingsSheet = element(app, id: "settingsSheet")
+        let doneButton = app.buttons.matching(identifier: "settingsDoneButton").firstMatch
+        XCTAssertTrue(doneButton.waitForExistence(timeout: 6), "Missing settingsDoneButton")
+        if doneButton.isHittable {
+            doneButton.tap()
+        } else {
+            safeTap(doneButton, in: app, timeout: 6)
+        }
+        if settingsSheet.waitForNonExistence(timeout: 4) {
+            return
+        }
+        if doneButton.exists && doneButton.isHittable {
+            doneButton.tap()
+        } else if settingsSheet.exists {
+            let start = settingsSheet.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.04))
+            let end = settingsSheet.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85))
+            start.press(forDuration: 0.1, thenDragTo: end)
+        }
+        XCTAssertTrue(
+            settingsSheet.waitForNonExistence(timeout: 6),
+            "Settings sheet did not dismiss"
+        )
+    }
+
+    @MainActor
     private func settle(_ seconds: TimeInterval) {
         RunLoop.current.run(until: Date().addingTimeInterval(seconds))
     }
 
     @MainActor
-    private func capture(name: String, settleSeconds: TimeInterval) {
+    private func capture(_ app: XCUIApplication, name: String, settleSeconds: TimeInterval) {
         settle(settleSeconds)
-        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)

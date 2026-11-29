@@ -977,6 +977,15 @@ final class ShirayukiUITests: XCTestCase {
             )
             return
         }
+        if format == "exists == false", let element = object as? XCUIElement {
+            XCTAssertTrue(
+                element.waitForNonExistence(timeout: timeout),
+                message ?? "Predicate timed out: \(format)",
+                file: file,
+                line: line
+            )
+            return
+        }
         let predicate: NSPredicate
         if format.contains("isHittable") {
             predicate = NSPredicate { evaluatedObject, _ in
