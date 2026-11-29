@@ -109,6 +109,7 @@ struct ShirayukiApp: App {
                 .environmentObject(agentPageContent)
                 .environment(\.locale, localization.locale)
                 .preferredColorScheme(appearance.themeMode.colorScheme)
+                .tint(Color.almaMint)
         }
     }
 

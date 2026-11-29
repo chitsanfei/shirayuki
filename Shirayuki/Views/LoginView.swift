@@ -145,7 +145,7 @@ struct LoginView: View {
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 16)
-                    .background(Color.accentColor)
+                    .background(Color.almaMint)
                     .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                 }
                 .disabled(username.isEmpty || password.isEmpty || appState.isLoading)

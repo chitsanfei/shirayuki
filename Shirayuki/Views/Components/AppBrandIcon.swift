@@ -31,7 +31,7 @@ struct AppBrandIcon: View {
                     .foregroundStyle(.white)
                     .background(
                         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                            .fill(Color.accentColor)
+                            .fill(Color.almaMint)
                     )
             }
         }

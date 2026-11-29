@@ -413,7 +413,7 @@ struct AgentConversationView: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
-                    .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 17))
+                    .background(Color.almaMint, in: RoundedRectangle(cornerRadius: 17))
             }
 
         case let .assistant(_, envelope, _):
@@ -604,7 +604,7 @@ struct AgentConversationView: View {
                     runtime.confirmPending()
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(Color.accentColor)
+                .tint(Color.almaMint)
             }
             .padding(.leading, 44)
         }

@@ -175,7 +175,6 @@ struct MainTabView: View {
         #if os(iOS)
         .tabBarMinimizeBehavior(.never)
         #endif
-        .tint(Color.almaMint)
     }
     #endif
 

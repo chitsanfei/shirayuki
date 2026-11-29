@@ -367,7 +367,7 @@ struct AppGlassBackdrop: View {
             baseColor
             LinearGradient(
                 colors: [
-                    Color.accentColor.opacity(colorScheme == .dark ? 0.30 : 0.18),
+                    Color.almaMint.opacity(colorScheme == .dark ? 0.30 : 0.18),
                     Color.clear
                 ],
                 startPoint: .topLeading,
@@ -529,10 +529,10 @@ struct GlassCapsuleButton: View {
             .padding(.vertical, 11)
             .almaGlassEffect(
                 in: Capsule(style: .continuous),
-                tint: isProminent ? Color.accentColor : nil,
+                tint: isProminent ? Color.almaMint : nil,
                 interactive: true,
                 fallbackFill: isProminent
-                    ? AnyShapeStyle(Color.accentColor)
+                    ? AnyShapeStyle(Color.almaMint)
                     : AnyShapeStyle(Material.ultraThinMaterial),
                 fallbackTint: Color.white.opacity(colorScheme == .dark ? 0.07 : 0.16),
                 fallbackStroke: Color.white.opacity(isProminent ? 0.24 : (colorScheme == .dark ? 0.18 : 0.42))

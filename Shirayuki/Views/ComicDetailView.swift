@@ -544,7 +544,7 @@ struct ComicDetailView: View {
                             ? localization.text("detail.action.continueReading")
                             : localization.text("detail.action.startReading"),
                         isFilled: true,
-                        tint: Color.accentColor
+                        tint: Color.almaMint
                     )
                 }
                 .buttonStyle(.plain)

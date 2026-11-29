@@ -61,6 +61,39 @@ final class ShirayukiUITests: XCTestCase {
     }
 
     @MainActor
+    func testChatTabSendShowsUserMessageImmediately() throws {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-uitest-mock-session",
+            "--ui-test-agent-failing-provider"
+        ]
+        app.launch()
+
+        waitUntil(element(app, id: "feedPage.mock-comic-1"), predicate: "exists == true", timeout: 15)
+        selectRootTab(app, index: 1, fallbackID: "glassTabBar.chat")
+
+        let chatPanel = element(app, id: "agentConversationPanel")
+        waitUntil(chatPanel, predicate: "exists == true", timeout: 10)
+
+        let input = app.descendants(matching: .any).matching(identifier: "agentInput").firstMatch
+        safeTap(input, in: app, timeout: 12)
+        input.typeText("hello-mint")
+
+        let sendButton = app.buttons.matching(identifier: "agentSendButton").firstMatch
+        safeTap(sendButton, in: app, timeout: 10)
+
+        waitUntil(app.staticTexts["hello-mint"], predicate: "exists == true", timeout: 10)
+        waitUntil(
+            app.descendants(matching: .any)
+                .matching(identifier: "agentState-transport_networkFailed")
+                .firstMatch,
+            predicate: "exists == true",
+            timeout: 10
+        )
+        attachScreenshot(app, name: "Chat tab user bubble mint")
+    }
+
+    @MainActor
     func testAgentSettingsUseUnifiedDeepSeekProviderForm() throws {
         let app = XCUIApplication()
         app.launchArguments = [
