@@ -125,7 +125,7 @@ jobs:
           echo "destination=platform=iOS Simulator,arch=arm64,id=$device_id" >> "$GITHUB_OUTPUT"
 
       - name: Cache Xcode DerivedData intermediates
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             /tmp/shirayuki-dd/ModuleCache.noindex
