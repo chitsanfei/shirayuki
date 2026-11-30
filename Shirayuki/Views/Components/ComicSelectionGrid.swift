@@ -1,5 +1,36 @@
 import SwiftUI
 
+/// Shared grid geometry and proportions used across discovery, rankings,
+/// categories, and search screens so every screen aligns identically.
+nonisolated enum ComicGridLayout {
+    static let horizontalPadding: CGFloat = 18
+    static let columnSpacing: CGFloat = 14
+    static let rowSpacing: CGFloat = 18
+    static let coverAspectRatio: CGFloat = 3.0 / 4.0
+    static let coverCornerRadius: CGFloat = 14
+    static let categoryCornerRadius: CGFloat = 20
+
+    static var columns: [GridItem] {
+        [
+            GridItem(
+                .adaptive(minimum: 148, maximum: 310),
+                spacing: columnSpacing,
+                alignment: .top
+            )
+        ]
+    }
+
+    static var categoryColumns: [GridItem] {
+        [
+            GridItem(
+                .adaptive(minimum: 102, maximum: 168),
+                spacing: columnSpacing,
+                alignment: .top
+            )
+        ]
+    }
+}
+
 /// Adaptive grid that materializes stable identifiers and reveal animations.
 struct ComicSelectionGrid<Data: RandomAccessCollection, ID: Hashable, Content: View>: View {
     private let items: [Data.Element]
@@ -17,7 +48,7 @@ struct ComicSelectionGrid<Data: RandomAccessCollection, ID: Hashable, Content: V
     }
 
     var body: some View {
-        LazyVGrid(columns: Self.columns, spacing: 18) {
+        LazyVGrid(columns: ComicGridLayout.columns, spacing: ComicGridLayout.rowSpacing) {
             ForEach(indexedItems) { item in
                 content(item.value)
                     .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -34,13 +65,6 @@ struct ComicSelectionGrid<Data: RandomAccessCollection, ID: Hashable, Content: V
                 itemID: element[keyPath: id]
             )
         }
-    }
-
-    private static var columns: [GridItem] {
-        [
-            GridItem(.flexible(minimum: 0, maximum: .infinity), spacing: 14, alignment: .top),
-            GridItem(.flexible(minimum: 0, maximum: .infinity), spacing: 14, alignment: .top)
-        ]
     }
 }
 
@@ -65,33 +89,76 @@ struct ComicSelectionGridSkeleton: View {
 
 private struct ComicCardSkeleton: View {
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.secondary.opacity(0.12))
-                .frame(height: 228)
+        VStack(alignment: .leading, spacing: 8) {
+            Color.clear
+                .aspectRatio(ComicGridLayout.coverAspectRatio, contentMode: .fit)
+                .overlay {
+                    RoundedRectangle(cornerRadius: ComicGridLayout.coverCornerRadius, style: .continuous)
+                        .fill(Color.secondary.opacity(0.12))
+                }
 
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(Color.secondary.opacity(0.12))
-                .frame(height: 16)
+            Text("Placeholder\nTitle")
+                .font(.system(size: 14, weight: .semibold))
+                .lineLimit(2, reservesSpace: true)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
 
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(Color.secondary.opacity(0.08))
-                .frame(width: 88, height: 12)
+            Text("Author")
+                .font(.system(size: 11.5))
+                .lineLimit(1, reservesSpace: true)
 
-            HStack(spacing: 10) {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(Color.secondary.opacity(0.08))
-                    .frame(width: 48, height: 12)
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(Color.secondary.opacity(0.08))
-                    .frame(width: 56, height: 12)
+            HStack(spacing: 8) {
+                Label("0", systemImage: "heart.fill")
+                    .font(.system(size: 10.5, weight: .medium))
+                Label("0", systemImage: "eye.fill")
+                    .font(.system(size: 10.5, weight: .medium))
             }
-
-            Spacer(minLength: 0)
         }
         .redacted(reason: .placeholder)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(height: 320, alignment: .topLeading)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+    }
+}
+
+/// Shared empty and error state card for grid and browser collections.
+struct ComicCollectionStateView: View {
+    enum Mode {
+        case empty(icon: String, title: String, subtitle: String?)
+        case error(icon: String, message: String, reloadTitle: String, onReload: () -> Void)
+    }
+
+    let mode: Mode
+    var minHeight: CGFloat = 220
+
+    var body: some View {
+        VStack(spacing: 12) {
+            switch mode {
+            case let .empty(icon, title, subtitle):
+                Image(systemName: icon)
+                    .font(.system(size: 44, weight: .regular))
+                    .foregroundStyle(.secondary.opacity(0.45))
+                Text(title)
+                    .font(.system(size: 18, weight: .semibold))
+                    .multilineTextAlignment(.center)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.system(size: 14))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+
+            case let .error(icon, message, reloadTitle, onReload):
+                Image(systemName: icon)
+                    .font(.system(size: 36, weight: .medium))
+                    .foregroundStyle(.orange)
+                Text(message)
+                    .font(.system(size: 14))
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                Button(reloadTitle, action: onReload)
+                    .buttonStyle(.borderedProminent)
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: minHeight)
+        .padding(.horizontal, ComicGridLayout.horizontalPadding)
     }
 }
 

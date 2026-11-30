@@ -2,7 +2,7 @@
 
 <div align="center">
     <hr>
-    <img src="./.assets/icon.png" height="200" alt="Shirayuki">
+    <img src="./.assets/icon-circle.png" height="200" alt="Shirayuki">
     <h1>Shirayuki</h1>
     <b>一个为 PicACG（哔咔漫画）打造的第三方 iOS / macOS 客户端</b>
 </div>
@@ -23,15 +23,26 @@
 
 Shirayuki 是用 SwiftUI 编写的 PicACG（哔咔漫画）第三方客户端，支持 iOS 和 macOS。
 
+## 界面
+
+| 首页 · 推荐 | 首页 · 最新 | 首页 · 分类 |
+| :---: | :---: | :---: |
+| ![首页 - 推荐](./docs/screenshots/iphone-recommended.png) | ![首页 - 最新](./docs/screenshots/iphone-latest.png) | ![首页 - 分类](./docs/screenshots/iphone-categories.png) |
+
+| 我的 | 设置 | 漫画阅读器 |
+| :---: | :---: | :---: |
+| ![我的](./docs/screenshots/iphone-profile.png) | ![设置](./docs/screenshots/iphone-settings.png) | ![漫画阅读器](./docs/screenshots/iphone-reader.png) |
+
 ## 功能
 
 - **浏览**：首页推荐、日 / 周 / 月榜、分类、搜索和排序筛选。
 - **漫画详情**：章节、标签、推荐漫画、点赞、收藏和阅读进度。
 - **评论**：查看评论、发表评论和回复。一级评论在列表边缘继续滑动后松开翻页，二级回复使用分页按钮。
-- **阅读**：纵向滚动或横向翻页、缩放、自动翻页、进度保存，支持章节下载和离线阅读。
+- **阅读**：纵向滚动或横向翻页、缩放、自动翻页、进度保存，支持章节下载和离线阅读。竖读或横读到达本章第一页/最后一页后继续滑动，会切换到上一话/下一话。
 - **个人中心**：账户信息、收藏和每日打卡。
 - **设置**：主题、语言、API 线路、图片质量、缓存和漫画筛选词。
 - **AI 助手**：读取漫画与评论信息，协助收藏、评论等操作。支持 OpenAI Chat Completions / Responses 和 Anthropic Messages 兼容接口，默认模型为 DeepSeek `deepseek-chat`。
+- **记忆**：把收藏、打开、点赞、阅读等本机信号折算成标签权重，并可用已配置的模型生成一份可编辑的口味画像。画像会作为推荐偏好与 Agent 的长期上下文；所有信号只保存在本机。记忆页和设置页都可以开启「自动总结」：开启后，启动或回到前台且距上次总结超过 24 小时时，会自动把行为摘要发送到模型服务；也可随时手动生成。
 
 ## 安装
 
@@ -75,6 +86,8 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 ## 参考
 
+- [Kubai Icons](https://icons.kubai.design/)：三栏标题与操作按钮使用的线性图标（MIT）
+- [Beautiful UI](https://www.beautifului.dev/)：Agent 思考态、工具调用与确认卡的交互参考
 - [haka_comic](https://github.com/raoxwup/haka_comic)：接口实现、UI
 - [pica-go](https://github.com/niuhuan/pica-go)：评论写入、回复及删除/隐藏接口参考
 - [Apple Liquid Glass](https://developer.apple.com/documentation/SwiftUI/Landmarks-Building-an-app-with-Liquid-Glass)：UI

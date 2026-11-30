@@ -30,6 +30,8 @@ final class AppNavigationCoordinator: ObservableObject {
     @Published private(set) var currentContext: AgentPageContext = .login
     @Published private(set) var pendingComicID: String?
     @Published private(set) var pendingReaderRequest: AgentReaderRequest?
+    @Published private(set) var requestedTab: AppTab?
+    @Published private(set) var pendingChatPrompt: String?
 
     private struct RegisteredContext {
         let context: AgentPageContext
@@ -84,6 +86,7 @@ final class AppNavigationCoordinator: ObservableObject {
     }
 
  
+    #if DEBUG
     func resetForTesting() {
         rootContext = .login
         contexts.removeAll()
@@ -91,6 +94,33 @@ final class AppNavigationCoordinator: ObservableObject {
         currentContext = rootContext
         pendingComicID = nil
         pendingReaderRequest = nil
+        requestedTab = nil
+        pendingChatPrompt = nil
+    }
+    #endif
+
+    /// Asks the shell to activate a primary tab.
+    func requestTab(_ tab: AppTab) {
+        requestedTab = tab
+    }
+
+    func consumeRequestedTab() -> AppTab? {
+        defer { requestedTab = nil }
+        return requestedTab
+    }
+
+    /// Opens the Agent conversation, optionally with a prefilled prompt.
+    func routeToChat(prompt: String? = nil) {
+        if let prompt {
+            let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            pendingChatPrompt = trimmed.isEmpty ? nil : trimmed
+        }
+        requestedTab = .chat
+    }
+
+    func consumePendingChatPrompt() -> String? {
+        defer { pendingChatPrompt = nil }
+        return pendingChatPrompt
     }
 
     func routeToComic(_ comicID: String) {
@@ -139,4 +169,40 @@ nonisolated struct AgentReaderRequest: Equatable, Sendable {
     let comicID: String
     let chapterID: String?
     let pageIndex: Int?
+}
+
+extension AgentPageContext {
+    nonisolated var isHomeTabSurface: Bool {
+        switch self {
+        case .tab(let rawValue):
+            return rawValue == AppTab.home.rawValue
+                || rawValue == "categories"
+                || rawValue.hasPrefix("home.grid:")
+        default:
+            return false
+        }
+    }
+
+    nonisolated var allowsFloatingAgent: Bool {
+        switch self {
+        case .detail, .reader:
+            return true
+        case .tab(let rawValue):
+            if rawValue == "categories"
+                || rawValue.hasPrefix("home.grid:")
+                || rawValue.hasPrefix("browser:") {
+                return true
+            }
+            #if DEBUG
+            if rawValue == "ui-test" {
+                return true
+            }
+            #endif
+            return false
+        case .nonSettingsSheet(_, let kind):
+            return kind != "readerLaunch"
+        case .startup, .failed, .login, .offlineLibrary:
+            return false
+        }
+    }
 }

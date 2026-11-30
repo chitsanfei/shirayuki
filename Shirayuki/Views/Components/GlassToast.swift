@@ -37,11 +37,10 @@ private struct GlassToastModifier: ViewModifier {
                 .foregroundStyle(.white)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 11)
-                .background(.ultraThinMaterial, in: Capsule())
-                .overlay {
-                    Capsule()
-                        .stroke(Color.white.opacity(0.18), lineWidth: 1)
-                }
+                .almaGlassEffect(
+                    in: Capsule(),
+                    fallbackStroke: Color.white.opacity(0.18)
+                )
                 .shadow(color: .black.opacity(0.24), radius: 18, x: 0, y: 9)
                 .padding(.horizontal, 24)
                 .padding(.bottom, bottomPadding)

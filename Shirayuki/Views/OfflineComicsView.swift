@@ -39,6 +39,10 @@ struct OfflineComicsView: View {
         }
         .navigationTitle(localization.text("offline.title"))
         #if os(iOS)
+        .toolbar(.visible, for: .navigationBar)
+        .toolbar(.hidden, for: .tabBar)
+        #endif
+        #if os(iOS)
         .navigationBarTitleDisplayMode(.large)
         #endif
         .task { await reload() }
@@ -55,9 +59,6 @@ struct OfflineComicsView: View {
             OfflineDownloadSheet(record: record) { quality in
                 startDownload(record: record, quality: quality)
             }
-            .agentSurfaceHost(
-                context: .nonSettingsSheet(parent: .offlineLibrary, kind: "offlineDownload")
-            )
         }
         .agentPageContext(.offlineLibrary)
     }

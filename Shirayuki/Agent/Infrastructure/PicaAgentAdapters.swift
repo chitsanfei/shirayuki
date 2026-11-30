@@ -130,8 +130,8 @@ nonisolated extension AgentRedactor {
     }
 }
 nonisolated struct DefaultAgentUserProvider: AgentUserProvider {
-    func currentUser() async throws -> AgentUserSnapshot {
-        AgentRedactor.user(try await PicaAPIService.shared.fetchUserProfile())
+    func currentUser(generation: UInt64) async throws -> AgentUserSnapshot {
+        AgentRedactor.user(try await PicaAPIService.shared.fetchUserProfile(generation: generation))
     }
 }
 
@@ -142,9 +142,13 @@ nonisolated struct DefaultAgentLibraryProvider: AgentLibraryProvider {
         self.blockedWords = blockedWords
     }
 
-    func favoritePage(page: Int, sort: ComicSortType) async throws -> [AgentFavoriteItem] {
+    func favoritePage(page: Int, sort: ComicSortType, generation: UInt64) async throws -> [AgentFavoriteItem] {
         guard (1...100).contains(page) else { throw AgentCommandError.invalidPage }
-        let result = try await PicaAPIService.shared.fetchFavoriteComics(page: page, sort: sort)
+        let result = try await PicaAPIService.shared.fetchFavoriteComics(
+            page: page,
+            sort: sort,
+            generation: generation
+        )
         return PicaAgentAdapters.favoriteItems(result.docs, snapshot: await blockedWords.snapshot())
     }
 

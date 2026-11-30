@@ -42,6 +42,18 @@ actor ImageLoader {
 
     /// Resolves the active route, then loads an image from memory, disk, or network.
     func loadImage(from urlString: String, quality: AppImageQuality) async throws -> Data? {
+        #if DEBUG
+        if ScreenshotMockMode.isEnabled {
+            if let cached = memoryCache[urlString] {
+                return cached
+            }
+            if let data = ScreenshotMockFixtures.imageData(for: urlString) {
+                setCache(key: urlString, data: data)
+                return data
+            }
+            throw URLError(.cannotLoadFromNetwork)
+        }
+        #endif
         let resolvedURLString = await MainActor.run {
             AppProxyStore.shared.selectedRule.imageURL(for: urlString)
         }
@@ -102,6 +114,21 @@ actor ImageLoader {
         maximumPixelDimension: Int,
         priority: TaskPriority = .userInitiated
     ) async throws -> CGImage? {
+        #if DEBUG
+        if ScreenshotMockMode.isEnabled {
+            let dimension = max(1, maximumPixelDimension)
+            let cacheKey = "mock|\(urlString)|pixels:\(dimension)"
+            if let cached = decodedCache[cacheKey] {
+                touchDecodedCache(for: cacheKey)
+                return cached
+            }
+            if let image = ScreenshotMockFixtures.cgImage(for: urlString) {
+                setDecodedCache(key: cacheKey, sourceKey: urlString, image: image)
+                return image
+            }
+            throw URLError(.cannotLoadFromNetwork)
+        }
+        #endif
         guard let data = try await loadImage(from: urlString, quality: quality) else { return nil }
         return await decodedImage(
             from: data,
@@ -277,6 +304,18 @@ actor ImageLoader {
         removeDecodedCache(for: cacheKey)
         try? FileManager.default.removeItem(at: diskURL(for: cacheKey))
     }
+
+    #if DEBUG
+    /// Seeds synthetic encoded image bytes into memory cache for deterministic UI tests.
+    func seedMemoryImages(_ entries: [(url: String, data: Data)]) {
+        for entry in entries {
+            for quality in AppImageQuality.allCases {
+                let cacheKey = "\(quality.rawValue)|\(entry.url)"
+                setCache(key: cacheKey, data: entry.data)
+            }
+        }
+    }
+    #endif
 
     private func diskURL(for cacheKey: String) -> URL {
         let digest = SHA256.hash(data: Data(cacheKey.utf8))

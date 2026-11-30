@@ -15,6 +15,11 @@ enum ComicsBrowserSource: Hashable, Identifiable, Sendable {
         }
     }
     
+    var isFavorites: Bool {
+        if case .favorites = self { return true }
+        return false
+    }
+
     var title: String {
         switch self {
         case .category(let name):
@@ -55,12 +60,31 @@ final class ComicsBrowserViewModel: ObservableViewModel {
     @Published private(set) var lastEvaluatedBlockedRevision: UInt64 = 0
     
     let source: ComicsBrowserSource
+    private var observedSessionGeneration: UInt64
+    private var sessionCancellable: AnyCancellable?
     
     init(source: ComicsBrowserSource) {
         self.source = source
+        self.observedSessionGeneration = AppState.shared.sessionGeneration
+        self.sessionCancellable = AppState.shared.$sessionGeneration
+            .dropFirst()
+            .sink { [weak self] generation in
+                guard let self, self.observedSessionGeneration != generation else { return }
+                self.observedSessionGeneration = generation
+                if case .favorites = self.source {
+                    self.comics = []
+                    self.currentPage = 1
+                    self.totalPages = 1
+                    self.lastLoadedPageIDs = []
+                    self.errorMessage = nil
+                    self.isLoading = false
+                }
+            }
     }
     
     func load(reset: Bool = false) async {
+        let appState = AppState.shared
+        let capturedSession = appState.sessionGeneration
         if reset {
             currentPage = 1
             comics = []
@@ -68,7 +92,18 @@ final class ComicsBrowserViewModel: ObservableViewModel {
         
         isLoading = true
         errorMessage = nil
-        defer { isLoading = false }
+        defer {
+            // Categories are public, so a session change must not leave
+            // `isLoading` stuck and block later pagination. Favorites still
+            // belong to the captured session only.
+            if source.isFavorites {
+                if appState.sessionGeneration == capturedSession {
+                    isLoading = false
+                }
+            } else {
+                isLoading = false
+            }
+        }
         
         do {
             let result: ComicsList
@@ -86,7 +121,18 @@ final class ComicsBrowserViewModel: ObservableViewModel {
                     )
                 )
             case .favorites:
-                result = try await PicaAPIService.shared.fetchFavoriteComics(page: currentPage, sort: .dd)
+                guard appState.isLoggedIn else {
+                    comics = []
+                    currentPage = 1
+                    totalPages = 1
+                    return
+                }
+                result = try await PicaAPIService.shared.fetchFavoriteComics(
+                    page: currentPage,
+                    sort: .dd,
+                    generation: capturedSession
+                )
+                guard appState.isCurrentAuthenticatedSession(capturedSession) else { return }
             }
             
             if reset {
@@ -99,6 +145,9 @@ final class ComicsBrowserViewModel: ObservableViewModel {
             currentPage = result.page
             totalPages = result.pages
         } catch {
+            if case .favorites = source, !appState.isCurrentAuthenticatedSession(capturedSession) {
+                return
+            }
             handleError(error)
         }
     }
@@ -150,12 +199,27 @@ struct ComicsBrowserView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 if let errorMessage = viewModel.errorMessage, visibleComics.isEmpty, !viewModel.isLoading {
-                    contentErrorState(message: errorMessage)
+                    ComicCollectionStateView(
+                        mode: .error(
+                            icon: "exclamationmark.triangle",
+                            message: errorMessage,
+                            reloadTitle: localization.text("common.reload"),
+                            onReload: {
+                                Task { await viewModel.load(reset: true) }
+                            }
+                        )
+                    )
                 } else if viewModel.comics.isEmpty, viewModel.isLoading {
                     ComicSelectionGridSkeleton()
                 } else if visibleComics.isEmpty {
-                    contentEmptyState(
-                        hiddenByFilter: viewModel.resultsHiddenAtTerminal(for: blockedWords.currentSnapshot)
+                    let hiddenByFilter = viewModel.resultsHiddenAtTerminal(for: blockedWords.currentSnapshot)
+                    ComicCollectionStateView(
+                        mode: .empty(
+                            icon: source == .favorites ? "heart.slash" : "book.closed",
+                            title: hiddenByFilter ? localization.text("contentFilter.resultsHidden") : source.emptyTitle,
+                            subtitle: hiddenByFilter ? nil : source.emptySubtitle
+                        ),
+                        minHeight: 240
                     )
                 } else {
                     ComicSelectionGrid(visibleComics, id: \.id) { comic in
@@ -175,11 +239,15 @@ struct ComicsBrowserView: View {
                         .onAppear { Task { await viewModel.loadNextPage() } }
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, ComicGridLayout.horizontalPadding)
             .padding(.top, 16)
-            .padding(.bottom, 120)
+            .padding(.bottom, 28)
         }
         .navigationTitle(source.title)
+        #if os(iOS)
+        .toolbar(.visible, for: .navigationBar)
+        .toolbar(.hidden, for: .tabBar)
+        #endif
         #if os(iOS)
         .navigationBarTitleDisplayMode(.large)
         #endif
@@ -230,39 +298,5 @@ struct ComicsBrowserView: View {
 
     private var visibleComics: [ComicSummary] {
         viewModel.visibleComics(for: blockedWords.currentSnapshot)
-    }
-
-    private func contentEmptyState(hiddenByFilter: Bool) -> some View {
-        VStack(spacing: 10) {
-            Image(systemName: source == .favorites ? "heart.slash" : "book.closed")
-                .font(.system(size: 44, weight: .regular))
-                .foregroundStyle(.secondary.opacity(0.45))
-            Text(hiddenByFilter ? localization.text("contentFilter.resultsHidden") : source.emptyTitle)
-                .font(.system(size: 18, weight: .semibold))
-            if !hiddenByFilter {
-                Text(source.emptySubtitle)
-                    .font(.system(size: 14))
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-            }
-        }
-        .frame(maxWidth: .infinity, minHeight: 240)
-    }
-
-    private func contentErrorState(message: String) -> some View {
-        VStack(spacing: 12) {
-            Image(systemName: "exclamationmark.triangle")
-                .font(.system(size: 36, weight: .medium))
-                .foregroundStyle(.orange)
-            Text(message)
-                .font(.system(size: 14))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-            Button(localization.text("common.reload")) {
-                Task { await viewModel.load(reset: true) }
-            }
-            .buttonStyle(.borderedProminent)
-        }
-        .frame(maxWidth: .infinity, minHeight: 220)
     }
 }

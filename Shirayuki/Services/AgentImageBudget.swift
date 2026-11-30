@@ -62,10 +62,12 @@ final class AgentImageBudget {
         return AgentImagePayload(processedJPEGData: encoded)
     }
 
+    #if DEBUG
     func resetForTesting() {
         recentUploads.removeAll()
         consumedTurns.removeAll()
     }
+    #endif
 
     private func downsampleAndEncode(_ data: Data) throws -> Data {
         #if canImport(ImageIO) && canImport(UniformTypeIdentifiers)

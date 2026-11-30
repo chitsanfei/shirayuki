@@ -2,12 +2,28 @@ import SwiftUI
 
 /// Presents comic search, suggestions, history, filters, and results.
 struct SearchView: View {
-    @StateObject private var viewModel = SearchViewModel()
+    @StateObject private var viewModel: SearchViewModel
     @ObservedObject private var localization = AppLocalization.shared
     @EnvironmentObject private var navigation: AppNavigationCoordinator
     @EnvironmentObject private var blockedWords: UserDefaultsBlockedWordRepository
+    @Environment(\.dismiss) private var dismiss
     @State private var selectedComicId: String?
     @State private var showFilters = false
+
+    private let pageContext: AgentPageContext
+    private let showsCloseButton: Bool
+
+    init(
+        pageContext: AgentPageContext = .nonSettingsSheet(
+            parent: .tab(AppTab.home.rawValue),
+            kind: "search"
+        ),
+        showsCloseButton: Bool = false
+    ) {
+        self.pageContext = pageContext
+        self.showsCloseButton = showsCloseButton
+        _viewModel = StateObject(wrappedValue: SearchViewModel())
+    }
     
     var body: some View {
         NavigationStack {
@@ -26,33 +42,37 @@ struct SearchView: View {
                     }
                 }
                 .padding(.vertical, 12)
-                .padding(.bottom, 120)
+                .padding(.bottom, 28)
             }
             .navigationTitle(localization.text("search.title"))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.large)
             #endif
+            .toolbar {
+                if showsCloseButton {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(localization.text("common.close")) { dismiss() }
+                    }
+                }
+            }
             .navigationDestination(item: $selectedComicId) { comicId in
                 ComicDetailView(comicId: comicId)
             }
             .sheet(isPresented: $showFilters) {
                 SearchFiltersSheet(viewModel: viewModel)
-                    .agentSurfaceHost(
-                        context: .nonSettingsSheet(
-                            parent: .tab(AppTab.search.rawValue),
-                            kind: "searchFilters"
-                        )
-                    )
             }
             .task {
                 guard viewModel.hotKeywords.isEmpty else { return }
                 await viewModel.loadHotKeywords()
             }
         }
-        .agentPageContext(.tab(AppTab.search.rawValue))
+        .agentPageContext(pageContext)
         .onChange(of: navigation.pendingComicID) { _, _ in
-            guard navigation.currentContext == .tab(AppTab.search.rawValue),
+            guard navigation.currentContext == pageContext,
                   let comicID = navigation.consumePendingComic() else { return }
+            if let comic = viewModel.results.first(where: { $0.id == comicID }) {
+                FeedPreferenceStore.shared.record(.searchOpen, comic: comic)
+            }
             selectedComicId = comicID
         }
         .onChange(of: blockedWords.currentSnapshot.revision) { _, revision in
@@ -110,7 +130,7 @@ struct SearchView: View {
             }
             .buttonStyle(.plain)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, ComicGridLayout.horizontalPadding)
     }
     
     private var historySection: some View {
@@ -126,7 +146,7 @@ struct SearchView: View {
                 .foregroundStyle(Color.accentColor)
                 .buttonStyle(.plain)
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, ComicGridLayout.horizontalPadding)
             
             FlowLayout(spacing: 8) {
                 ForEach(viewModel.searchHistory, id: \.self) { history in
@@ -138,7 +158,7 @@ struct SearchView: View {
                     }
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, ComicGridLayout.horizontalPadding)
         }
     }
     
@@ -146,16 +166,16 @@ struct SearchView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(localization.text("search.hot"))
                 .font(.system(size: 22, weight: .bold))
-                .padding(.horizontal, 16)
+                .padding(.horizontal, ComicGridLayout.horizontalPadding)
             
             if viewModel.hotKeywords.isEmpty && viewModel.isLoading {
                 ProgressView()
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, ComicGridLayout.horizontalPadding)
             } else if viewModel.hotKeywords.isEmpty {
                 Text(localization.text("search.noSuggestions"))
                     .font(.system(size: 14))
                     .foregroundStyle(.secondary)
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, ComicGridLayout.horizontalPadding)
             } else {
                 FlowLayout(spacing: 8) {
                     ForEach(viewModel.suggestions, id: \.self) { suggestion in
@@ -167,7 +187,7 @@ struct SearchView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, ComicGridLayout.horizontalPadding)
             }
         }
     }
@@ -184,20 +204,37 @@ struct SearchView: View {
                     ProgressView()
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, ComicGridLayout.horizontalPadding)
 
             if let errorMessage = viewModel.errorMessage, visibleComics.isEmpty, !viewModel.isLoading {
-                contentErrorState(message: errorMessage)
+                ComicCollectionStateView(
+                    mode: .error(
+                        icon: "exclamationmark.magnifyingglass",
+                        message: errorMessage,
+                        reloadTitle: localization.text("search.retry"),
+                        onReload: {
+                            Task { await viewModel.search(reset: true) }
+                        }
+                    )
+                )
             } else if viewModel.results.isEmpty, viewModel.isLoading {
                 ComicSelectionGridSkeleton()
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, ComicGridLayout.horizontalPadding)
             } else if visibleComics.isEmpty {
-                emptyState(hiddenByFilter: viewModel.resultsHiddenAtTerminal(for: snapshot))
+                let hiddenByFilter = viewModel.resultsHiddenAtTerminal(for: snapshot)
+                ComicCollectionStateView(
+                    mode: .empty(
+                        icon: "magnifyingglass",
+                        title: localization.text(hiddenByFilter ? "contentFilter.resultsHidden" : "search.empty.title"),
+                        subtitle: hiddenByFilter ? nil : localization.text("search.empty.subtitle")
+                    )
+                )
             } else {
                 ComicSelectionGrid(visibleComics, id: \.id) { comic in
                     SearchComicCard(comic: comic)
                         .contentShape(Rectangle())
                         .onTapGesture {
+                            FeedPreferenceStore.shared.record(.searchOpen, comic: comic)
                             selectedComicId = comic.id
                         }
                         .onAppear {
@@ -205,7 +242,7 @@ struct SearchView: View {
                             Task { await viewModel.loadNextPage() }
                         }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, ComicGridLayout.horizontalPadding)
             }
 
             if viewModel.shouldLoadFilteredPage(for: snapshot) {
@@ -214,43 +251,6 @@ struct SearchView: View {
                     .onAppear { Task { await viewModel.loadNextPage() } }
             }
         }
-    }
-    
-    private func emptyState(hiddenByFilter: Bool) -> some View {
-        VStack(spacing: 10) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 44))
-                .foregroundStyle(.secondary.opacity(0.45))
-            Text(localization.text(hiddenByFilter ? "contentFilter.resultsHidden" : "search.empty.title"))
-                .font(.system(size: 18, weight: .semibold))
-            if !hiddenByFilter {
-                Text(localization.text("search.empty.subtitle"))
-                    .font(.system(size: 14))
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .frame(maxWidth: .infinity, minHeight: 220)
-        .padding(.horizontal, 16)
-    }
-    
-    private func contentErrorState(message: String) -> some View {
-        VStack(spacing: 12) {
-            Image(systemName: "exclamationmark.magnifyingglass")
-                .font(.system(size: 36, weight: .medium))
-                .foregroundStyle(.orange)
-            Text(message)
-                .font(.system(size: 14))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-            Button(localization.text("search.retry")) {
-                Task {
-                    await viewModel.search(reset: true)
-                }
-            }
-            .buttonStyle(.borderedProminent)
-        }
-        .frame(maxWidth: .infinity, minHeight: 220)
-        .padding(.horizontal, 16)
     }
 }
 

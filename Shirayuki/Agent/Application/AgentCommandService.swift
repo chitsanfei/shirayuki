@@ -85,13 +85,16 @@ final class AgentCommandService {
     private let pageContent: AgentPageContentStore
     private let commentRepository: any CommentRepository
     private let chapterProvider: (String) async throws -> [PicaChapter]
-    private let comicDetailProvider: (String) async throws -> ComicDetail
+    private let comicDetailProvider: (String, UInt64?) async throws -> ComicDetail
+    private let likeComicProvider: (String, UInt64) async throws -> ActionResponse
+    private let favoriteComicProvider: (String, UInt64) async throws -> ActionResponse
     private let deleteOfflineComicProvider: (String) async throws -> Void
     private weak var readerSurface: (any AgentReaderSurface)?
     private var activeSessionID = UUID()
     private var states: [UUID: SessionState] = [:]
     private var cancellables = Set<AnyCancellable>()
     private let sessionIsLoggedIn: () -> Bool
+    private let sessionGenerationProvider: () -> UInt64
     private let llmConfiguration: () -> LLMConfiguration?
     private let llmHasAPIKey: () -> Bool
 
@@ -126,11 +129,14 @@ final class AgentCommandService {
         pageContent: AgentPageContentStore? = nil,
         commentRepository: any CommentRepository = PicaCommentRepository(),
         sessionIsLoggedIn: @escaping () -> Bool,
+        sessionGenerationProvider: @escaping () -> UInt64 = { 0 },
         llmConfiguration: @escaping () -> LLMConfiguration? = { nil },
         llmHasAPIKey: @escaping () -> Bool = { false },
         riskAuthorizationEnabled: @escaping () -> Bool = { true },
         chapterProvider: ((String) async throws -> [PicaChapter])? = nil,
-        comicDetailProvider: ((String) async throws -> ComicDetail)? = nil,
+        comicDetailProvider: ((String, UInt64?) async throws -> ComicDetail)? = nil,
+        likeComicProvider: ((String, UInt64) async throws -> ActionResponse)? = nil,
+        favoriteComicProvider: ((String, UInt64) async throws -> ActionResponse)? = nil,
         deleteOfflineComicProvider: ((String) async throws -> Void)? = nil
     ) {
         let blockedWords = blockedWords ?? UserDefaultsBlockedWordRepository()
@@ -144,13 +150,20 @@ final class AgentCommandService {
         self.chapterProvider = chapterProvider ?? { id in
             try await PicaAPIService.shared.fetchChapters(id: id)
         }
-        self.comicDetailProvider = comicDetailProvider ?? { id in
-            try await PicaAPIService.shared.fetchComicDetail(id: id)
+        self.comicDetailProvider = comicDetailProvider ?? { id, generation in
+            try await PicaAPIService.shared.fetchComicDetail(id: id, generation: generation)
+        }
+        self.likeComicProvider = likeComicProvider ?? { id, generation in
+            try await PicaAPIService.shared.likeComic(id: id, generation: generation)
+        }
+        self.favoriteComicProvider = favoriteComicProvider ?? { id, generation in
+            try await PicaAPIService.shared.favoriteComic(id: id, generation: generation)
         }
         self.deleteOfflineComicProvider = deleteOfflineComicProvider ?? { comicID in
             try await OfflineComicStore.shared.delete(comicID: comicID)
         }
         self.sessionIsLoggedIn = sessionIsLoggedIn
+        self.sessionGenerationProvider = sessionGenerationProvider
         self.llmConfiguration = llmConfiguration
         self.llmHasAPIKey = llmHasAPIKey
         self.riskAuthorizationEnabled = riskAuthorizationEnabled
@@ -260,17 +273,42 @@ final class AgentCommandService {
             result = .context(baseSnapshot())
         case .currentUser:
             guard sessionIsLoggedIn() else { result = .loginRequired; break }
+            let capturedGeneration = sessionGenerationProvider()
             do {
-                result = .user(try await userProvider.currentUser())
+                let snapshot = try await userProvider.currentUser(generation: capturedGeneration)
+                guard sessionIsLoggedIn(),
+                      sessionGenerationProvider() == capturedGeneration else {
+                    result = .loginRequired
+                    break
+                }
+                result = .user(snapshot)
             } catch {
                 result = .failure(.providerFailure)
             }
         case let .favoritePage(page, sort):
             guard sessionIsLoggedIn() else { result = .loginRequired; break }
             guard (1...100).contains(page) else { result = .failure(.invalidPage); break }
+            let capturedGeneration = sessionGenerationProvider()
+            let capturedEpoch = states[sessionID, default: SessionState()].authorizationEpoch
             do {
-                let items = try await libraryProvider.favoritePage(page: page, sort: sort)
-                items.forEach { knownComicIDs.insert($0.comicID) }
+                let items = try await libraryProvider.favoritePage(
+                    page: page,
+                    sort: sort,
+                    generation: capturedGeneration
+                )
+                guard sessionIsLoggedIn(),
+                      sessionGenerationProvider() == capturedGeneration else {
+                    result = .loginRequired
+                    break
+                }
+                // A blocked-word (filter) change bumps the epoch while the user
+                // is still signed in: let the caller retry instead of telling
+                // them to log in again.
+                guard states[sessionID]?.authorizationEpoch == capturedEpoch else {
+                    result = .failure(.contextUnavailable)
+                    break
+                }
+                items.forEach { states[sessionID, default: SessionState()].knownComicIDs.insert($0.comicID) }
                 result = .favorites(items: items, page: page, sort: sort)
             } catch let error as AgentCommandError {
                 result = .failure(error)
@@ -464,6 +502,7 @@ final class AgentCommandService {
                 comicID: comicID,
                 desired: isLiked,
                 commandID: commandID,
+                sessionID: sessionID,
                 confirmed: confirmed
             )
         case let .setFavorited(comicID, isFavorited, commandID):
@@ -471,6 +510,7 @@ final class AgentCommandService {
                 comicID: comicID,
                 desired: isFavorited,
                 commandID: commandID,
+                sessionID: sessionID,
                 confirmed: confirmed
             )
         case .listBlockedWords:
@@ -796,10 +836,17 @@ final class AgentCommandService {
         guard !chapterIDs.isEmpty, Set(chapterIDs).count == chapterIDs.count else {
             return .failure(.invalidIdentifier)
         }
+        let capturedGeneration = sessionIsLoggedIn() ? sessionGenerationProvider() : nil
         do {
-            let comic = try await comicDetailProvider(comicID)
+            let comic = try await comicDetailProvider(comicID, capturedGeneration)
             guard comic.allowDownload else { return .failure(.invalidIdentifier) }
             let chapters = try await chapterProvider(comicID)
+            // Cancellation is cooperative: the chapter fetch can finish after a
+            // sign-out, so re-check ownership before queueing the job.
+            guard sessionIsLoggedIn() == (capturedGeneration != nil),
+                  capturedGeneration == nil || sessionGenerationProvider() == capturedGeneration else {
+                return .failure(.loginRequired)
+            }
             knownChapterIDs[comicID] = Set(chapters.map(\.id))
             guard chapterIDs.allSatisfy({ id in chapters.contains { $0.id == id } }) else {
                 return .failure(.invalidIdentifier)
@@ -847,7 +894,10 @@ final class AgentCommandService {
         desired: Bool
     ) async -> AgentCommandResult {
         do {
-            let detail = try await comicDetailProvider(comicID)
+            let detail = try await comicDetailProvider(
+                comicID,
+                sessionIsLoggedIn() ? sessionGenerationProvider() : nil
+            )
             return .requiresConfirmation(
                 .desiredState(
                     comicID: comicID,
@@ -864,7 +914,7 @@ final class AgentCommandService {
     private func startDownload(comicID: String, chapterIDs: [String], quality: AppImageQuality) async -> AgentCommandResult {
         guard !chapterIDs.isEmpty, Set(chapterIDs).count == chapterIDs.count else { return .failure(.invalidIdentifier) }
         do {
-            let comic = try await comicDetailProvider(comicID)
+            let comic = try await comicDetailProvider(comicID, sessionIsLoggedIn() ? sessionGenerationProvider() : nil)
             guard comic.allowDownload else { return .failure(.invalidIdentifier) }
             let chapters = try await chapterProvider(comicID)
             knownChapterIDs[comicID] = Set(chapters.map(\.id))
@@ -894,32 +944,72 @@ final class AgentCommandService {
         }
     }
 
-    private func applyDesiredLike(comicID: String, desired: Bool, commandID: String, confirmed: Bool) async -> AgentCommandResult {
+    private func applyDesiredLike(
+        comicID: String,
+        desired: Bool,
+        commandID: String,
+        sessionID: UUID,
+        confirmed: Bool
+    ) async -> AgentCommandResult {
         guard sessionIsLoggedIn() else { return .loginRequired }
         guard isAuthorizedComicID(comicID) else { return .failure(.invalidIdentifier) }
         guard confirmed else {
             return await desiredStateConfirmation(comicID: comicID, action: .liked, desired: desired)
         }
+        let capturedGeneration = sessionGenerationProvider()
+        let capturedEpoch = states[sessionID, default: SessionState()].authorizationEpoch
         do {
-            let detail = try await comicDetailProvider(comicID)
-            if detail.isLiked != desired { _ = try await PicaAPIService.shared.likeComic(id: comicID) }
+            let detail = try await comicDetailProvider(comicID, capturedGeneration)
+            guard sessionIsLoggedIn(),
+                  sessionGenerationProvider() == capturedGeneration,
+                  states[sessionID]?.authorizationEpoch == capturedEpoch else {
+                return .loginRequired
+            }
+            if detail.isLiked != desired {
+                _ = try await likeComicProvider(comicID, capturedGeneration)
+                guard sessionIsLoggedIn(),
+                      sessionGenerationProvider() == capturedGeneration,
+                      states[sessionID]?.authorizationEpoch == capturedEpoch else {
+                    return .loginRequired
+                }
+            }
             let result: AgentCommandResult = .desiredStateApplied(comicID: comicID, isLiked: desired, isFavorited: nil)
-            confirmedResults[commandID] = result
+            states[sessionID, default: SessionState()].confirmedResults[commandID] = result
             return result
         } catch { return .failure(.providerFailure) }
     }
 
-    private func applyDesiredFavorite(comicID: String, desired: Bool, commandID: String, confirmed: Bool) async -> AgentCommandResult {
+    private func applyDesiredFavorite(
+        comicID: String,
+        desired: Bool,
+        commandID: String,
+        sessionID: UUID,
+        confirmed: Bool
+    ) async -> AgentCommandResult {
         guard sessionIsLoggedIn() else { return .loginRequired }
         guard isAuthorizedComicID(comicID) else { return .failure(.invalidIdentifier) }
         guard confirmed else {
             return await desiredStateConfirmation(comicID: comicID, action: .favorited, desired: desired)
         }
+        let capturedGeneration = sessionGenerationProvider()
+        let capturedEpoch = states[sessionID, default: SessionState()].authorizationEpoch
         do {
-            let detail = try await comicDetailProvider(comicID)
-            if detail.isFavourite != desired { _ = try await PicaAPIService.shared.favoriteComic(id: comicID) }
+            let detail = try await comicDetailProvider(comicID, capturedGeneration)
+            guard sessionIsLoggedIn(),
+                  sessionGenerationProvider() == capturedGeneration,
+                  states[sessionID]?.authorizationEpoch == capturedEpoch else {
+                return .loginRequired
+            }
+            if detail.isFavourite != desired {
+                _ = try await favoriteComicProvider(comicID, capturedGeneration)
+                guard sessionIsLoggedIn(),
+                      sessionGenerationProvider() == capturedGeneration,
+                      states[sessionID]?.authorizationEpoch == capturedEpoch else {
+                    return .loginRequired
+                }
+            }
             let result: AgentCommandResult = .desiredStateApplied(comicID: comicID, isLiked: nil, isFavorited: desired)
-            confirmedResults[commandID] = result
+            states[sessionID, default: SessionState()].confirmedResults[commandID] = result
             return result
         } catch { return .failure(.providerFailure) }
     }

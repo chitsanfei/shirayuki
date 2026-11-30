@@ -37,6 +37,19 @@ final class ReaderViewModel: ObservableViewModel {
         }
     }
 
+    private var didRecordMemorySignal = false
+
+    /// Sends one reading signal per reader session to the on-device memory.
+    func recordMemorySignalIfNeeded() {
+        guard !didRecordMemorySignal else { return }
+        didRecordMemorySignal = true
+        FeedPreferenceStore.shared.recordTagSignal(
+            .read,
+            tags: comic.tags + comic.categories,
+            weight: 2.2
+        )
+    }
+
     /// Applies a user-driven page change without scheduling another programmatic scroll.
     func applyUserScrollPage(_ index: Int) {
         guard !images.isEmpty else { return }
@@ -125,12 +138,20 @@ final class ReaderViewModel: ObservableViewModel {
     private var progressSaveTask: Task<Void, Never>?
     private var preloadTask: Task<Void, Never>?
     private var chapterCatalogRefreshTask: Task<Void, Never>?
+    private var chapterNavigationTask: Task<Void, Never>?
+    /// Identifies the chapter load that is allowed to publish its result.
+    /// Closing the reader or starting a newer navigation invalidates older
+    /// loads so a late success cannot replace the chapter on screen.
+    private var chapterLoadGeneration = UUID()
+    private var isClosed = false
     private var scheduledAutomaticDownloadChapterIDs = Set<String>()
     private let initialChapters: [PicaChapter]
     private let initialChapterIndex: Int
     private let initialChapterId: String?
     private let initialChapterOrder: Int?
     private let initialPageIndex: Int
+    typealias ChapterImagesFetcher = @Sendable (String, Int) async throws -> ([ChapterImage], String)
+    private let chapterImagesFetcher: ChapterImagesFetcher
     
     init(
         comic: ComicDetail,
@@ -139,7 +160,8 @@ final class ReaderViewModel: ObservableViewModel {
         initialChapterId: String? = nil,
         initialChapterOrder: Int? = nil,
         initialPageIndex: Int = 0,
-        offlineOnly: Bool = false
+        offlineOnly: Bool = false,
+        chapterImagesFetcher: ChapterImagesFetcher? = nil
     ) {
         self.comic = comic
         self.offlineOnly = offlineOnly
@@ -152,6 +174,9 @@ final class ReaderViewModel: ObservableViewModel {
         self.initialChapterId = initialChapterId
         self.initialChapterOrder = initialChapterOrder
         self.initialPageIndex = initialPageIndex
+        self.chapterImagesFetcher = chapterImagesFetcher ?? { id, order in
+            try await PicaAPIService.shared.fetchChapterImages(id: id, order: order)
+        }
     }
 
     // Deinitialization is nonisolated even for a MainActor class. Task.cancel()
@@ -162,9 +187,11 @@ final class ReaderViewModel: ObservableViewModel {
         progressSaveTask?.cancel()
         preloadTask?.cancel()
         chapterCatalogRefreshTask?.cancel()
+        chapterNavigationTask?.cancel()
     }
 
     func startInitialLoadIfNeeded() {
+        isClosed = false
         guard chapters.isEmpty || images.isEmpty else { return }
         initialLoadTask?.cancel()
         initialLoadTask = Task { @MainActor [weak self] in
@@ -183,6 +210,11 @@ final class ReaderViewModel: ObservableViewModel {
     }
 
     func cancelOngoingWork() {
+        // Closing invalidates any in-flight chapter load: a swipe that resolves
+        // after this point must not commit its chapter or persist its progress.
+        isClosed = true
+        chapterNavigationTask?.cancel()
+        chapterNavigationTask = nil
         persistProgressNow()
         initialLoadTask?.cancel()
         initialLoadTask = nil
@@ -250,44 +282,48 @@ final class ReaderViewModel: ObservableViewModel {
     }
 
     @discardableResult
-    func loadChapterImages(order: Int, startingPage: Int = 0, shouldManageLoading: Bool = true) async -> Bool {
+    private func loadChapterImages(
+        chapter targetChapter: PicaChapter,
+        startingPage: Int = 0,
+        shouldManageLoading: Bool = true,
+        generation: UUID
+    ) async -> Bool {
         if shouldManageLoading {
             isLoading = true
         }
         errorMessage = nil
         defer {
-            if shouldManageLoading {
+            if shouldManageLoading, isClosed || chapterLoadGeneration == generation {
                 isLoading = false
             }
         }
 
         if offlineOnly,
-           let chapterID = currentChapter?.id,
            let chapter = await OfflineComicStore.shared.offlineChapter(
                comicID: comic.id,
-               chapterID: chapterID,
+               chapterID: targetChapter.id,
                quality: AppImageQuality.stored
            ) {
-            images = chapter.images.map { ChapterImage(uid: $0.id, id: $0.id, offlineURL: $0.url) }
-            currentChapterTitle = chapter.title
-            currentPageIndex = min(max(startingPage, 0), max(0, images.count - 1))
-            scrollTargetPage = images.isEmpty ? nil : currentPageIndex
-            preloadAdjacentImages()
-            announceOfflineSource(.offline)
-            scheduleAutomaticDownloadIfNeeded()
-            return true
+            return commitLoadedChapter(
+                targetChapter,
+                images: chapter.images.map { ChapterImage(uid: $0.id, id: $0.id, offlineURL: $0.url) },
+                title: chapter.title,
+                startingPage: startingPage,
+                source: .offline,
+                generation: generation
+            )
         }
         
         do {
-            let (imgs, title) = try await PicaAPIService.shared.fetchChapterImages(
-                id: comic.id,
-                order: order
+            let (imgs, title) = try await chapterImagesFetcher(
+                comic.id,
+                targetChapter.order
             )
             let desiredQuality = AppImageQuality.stored
             let source: OfflineImageSource = (offlineOnly || !AppReaderSettingsStore.shared.ignoresOfflineContent)
                 ? await OfflineComicStore.shared.source(
                     comicID: comic.id,
-                    chapterID: currentChapter?.id ?? "",
+                    chapterID: targetChapter.id,
                     quality: desiredQuality,
                     expectedImageCount: imgs.count
                 )
@@ -296,46 +332,79 @@ final class ReaderViewModel: ObservableViewModel {
             if source == .offline,
                let chapter = await OfflineComicStore.shared.offlineChapter(
                    comicID: comic.id,
-                   chapterID: currentChapter?.id ?? "",
+                   chapterID: targetChapter.id,
                    quality: desiredQuality
                ) {
-                images = chapter.images.map { ChapterImage(uid: $0.id, id: $0.id, offlineURL: $0.url) }
-                currentChapterTitle = chapter.title
-                announceOfflineSource(.offline)
-            } else {
-                images = imgs
-                currentChapterTitle = title
-                if source == .online {
-                    announceOfflineSource(.online)
-                }
+                return commitLoadedChapter(
+                    targetChapter,
+                    images: chapter.images.map { ChapterImage(uid: $0.id, id: $0.id, offlineURL: $0.url) },
+                    title: chapter.title,
+                    startingPage: startingPage,
+                    source: .offline,
+                    generation: generation
+                )
             }
-            let clampedPage = min(max(startingPage, 0), max(0, images.count - 1))
-            currentPageIndex = clampedPage
-            scrollTargetPage = images.isEmpty ? nil : clampedPage
-            preloadAdjacentImages()
-            scheduleAutomaticDownloadIfNeeded()
-            return true
+            return commitLoadedChapter(
+                targetChapter,
+                images: imgs,
+                title: title,
+                startingPage: startingPage,
+                source: source == .online ? .online : .none,
+                generation: generation
+            )
         } catch is CancellationError {
+            guard canCommitChapterLoad(generation) else { return false }
             errorMessage = nil
         } catch {
             if (offlineOnly || !AppReaderSettingsStore.shared.ignoresOfflineContent),
-               let chapterID = currentChapter?.id,
                let chapter = await OfflineComicStore.shared.offlineChapter(
                    comicID: comic.id,
-                   chapterID: chapterID,
+                   chapterID: targetChapter.id,
                    quality: AppImageQuality.stored
                ) {
-                images = chapter.images.map { ChapterImage(uid: $0.id, id: $0.id, offlineURL: $0.url) }
-                currentChapterTitle = chapter.title
-                currentPageIndex = min(max(startingPage, 0), max(0, images.count - 1))
-                scrollTargetPage = images.isEmpty ? nil : currentPageIndex
-                announceOfflineSource(.offline)
-                return true
+                return commitLoadedChapter(
+                    targetChapter,
+                    images: chapter.images.map { ChapterImage(uid: $0.id, id: $0.id, offlineURL: $0.url) },
+                    title: chapter.title,
+                    startingPage: startingPage,
+                    source: .offline,
+                    generation: generation
+                )
             }
+            guard canCommitChapterLoad(generation) else { return false }
             stopAutoTurn()
             handleError(error)
         }
         return false
+    }
+
+    /// Commits chapter index, images, and page index in a single synchronous
+    /// step after all `await`s finish, so persisting progress can never pair an
+    /// incoming chapter with the previous chapter's images.
+    private func commitLoadedChapter(
+        _ targetChapter: PicaChapter,
+        images loadedImages: [ChapterImage],
+        title: String,
+        startingPage: Int,
+        source: OfflineImageSource,
+        generation: UUID
+    ) -> Bool {
+        guard canCommitChapterLoad(generation),
+              let committedIndex = chapters.firstIndex(where: { $0.id == targetChapter.id }) else {
+            return false
+        }
+        currentChapterIndex = committedIndex
+        images = loadedImages
+        currentChapterTitle = title
+        let clampedPage = min(max(startingPage, 0), max(0, loadedImages.count - 1))
+        currentPageIndex = clampedPage
+        scrollTargetPage = loadedImages.isEmpty ? nil : clampedPage
+        preloadAdjacentImages()
+        if source != .none {
+            announceOfflineSource(source)
+        }
+        scheduleAutomaticDownloadIfNeeded(for: targetChapter)
+        return true
     }
     
     func goToChapter(_ index: Int, startingPage: Int = 0) async {
@@ -351,6 +420,32 @@ final class ReaderViewModel: ObservableViewModel {
     func goPreviousChapter(startingPage: Int = 0) async {
         guard currentChapterIndex > 0 else { return }
         await goToChapter(currentChapterIndex - 1, startingPage: startingPage)
+    }
+
+    /// Starts a chapter swipe owned by the view model. Owning the task lets
+    /// `cancelOngoingWork()` stop a swipe that is still loading when the reader
+    /// closes, so the chapter the user never saw is not committed or saved.
+    func requestNextChapter(startingPage: Int = 0) {
+        requestChapter(offset: 1, startingPage: startingPage)
+    }
+
+    func requestPreviousChapter(startingPage: Int = 0) {
+        requestChapter(offset: -1, startingPage: startingPage)
+    }
+
+    private func requestChapter(offset: Int, startingPage: Int) {
+        let target = currentChapterIndex + offset
+        guard target >= 0, target < chapters.count, !isClosed else { return }
+        chapterNavigationTask?.cancel()
+        chapterNavigationTask = Task { @MainActor [weak self] in
+            await self?.goToChapter(target, startingPage: startingPage)
+        }
+    }
+
+    /// A chapter load may only publish its result while the reader is open and
+    /// no newer navigation has replaced it.
+    private func canCommitChapterLoad(_ generation: UUID) -> Bool {
+        !isClosed && chapterLoadGeneration == generation
     }
     
     func goNextPage() {
@@ -436,22 +531,18 @@ final class ReaderViewModel: ObservableViewModel {
         startingPage: Int = 0,
         shouldManageLoading: Bool = true
     ) async -> Bool {
-        guard index >= 0, index < chapters.count else { return false }
+        guard !isClosed, index >= 0, index < chapters.count else { return false }
 
-        let previousIndex = currentChapterIndex
-        currentChapterIndex = index
+        let generation = UUID()
+        chapterLoadGeneration = generation
+        let targetChapter = chapters[index]
 
-        let didLoad = await loadChapterImages(
-            order: chapters[index].order,
+        return await loadChapterImages(
+            chapter: targetChapter,
             startingPage: startingPage,
-            shouldManageLoading: shouldManageLoading
+            shouldManageLoading: shouldManageLoading,
+            generation: generation
         )
-
-        if !didLoad {
-            currentChapterIndex = previousIndex
-        }
-
-        return didLoad
     }
 
     func resolvedInitialChapterIndex(in chapters: [PicaChapter]) -> Int {
@@ -485,7 +576,7 @@ final class ReaderViewModel: ObservableViewModel {
         if currentPageIndex < images.count - 1 {
             updateCurrentPage(to: currentPageIndex + 1)
         } else if !isLastChapter {
-            await goNextChapter()
+            requestNextChapter()
         }
     }
 
@@ -494,7 +585,7 @@ final class ReaderViewModel: ObservableViewModel {
         if currentPageIndex > 0 {
             updateCurrentPage(to: currentPageIndex - 1)
         } else if !isFirstChapter {
-            await goPreviousChapter(startingPage: .max)
+            requestPreviousChapter(startingPage: .max)
         }
     }
 
@@ -511,10 +602,11 @@ final class ReaderViewModel: ObservableViewModel {
     }
 
     private func scheduleProgressPersistence() {
+        guard !isClosed else { return }
         progressSaveTask?.cancel()
         progressSaveTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 300_000_000)
-            guard !Task.isCancelled, let self else { return }
+            guard !Task.isCancelled, let self, !self.isClosed else { return }
             self.persistProgressIfPossible()
         }
     }
@@ -551,13 +643,13 @@ final class ReaderViewModel: ObservableViewModel {
         }
     }
 
-    private func scheduleAutomaticDownloadIfNeeded() {
+    private func scheduleAutomaticDownloadIfNeeded(for loadedChapter: PicaChapter? = nil) {
         guard !offlineOnly,
               !images.isEmpty,
               isLastPage,
               comic.allowDownload,
               AppReaderSettingsStore.shared.downloadsWhileReading,
-              let chapter = currentChapter,
+              let chapter = loadedChapter ?? currentChapter,
               !offlineChapterIDs.contains(chapter.id),
               scheduledAutomaticDownloadChapterIDs.insert(chapter.id).inserted else { return }
         let request = DownloadRequest(

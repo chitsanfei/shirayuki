@@ -61,19 +61,19 @@ final class AgentContractsTests: XCTestCase {
         coordinator.resetForTesting()
         defer { coordinator.resetForTesting() }
         coordinator.setRootContext(.tab(AppTab.home.rawValue))
-        let offscreenSearch = coordinator.register(.tab(AppTab.search.rawValue))
+        let offscreenChat = coordinator.register(.tab(AppTab.chat.rawValue))
         XCTAssertEqual(coordinator.currentContext, .tab(AppTab.home.rawValue))
 
-        coordinator.setSelectedTab(AppTab.search.rawValue)
-        XCTAssertEqual(coordinator.currentContext, .tab(AppTab.search.rawValue))
+        coordinator.setSelectedTab(AppTab.chat.rawValue)
+        XCTAssertEqual(coordinator.currentContext, .tab(AppTab.chat.rawValue))
 
         let detail = coordinator.register(.detail(comicID: "comic-1"))
         XCTAssertEqual(coordinator.currentContext, .detail(comicID: "comic-1"))
         coordinator.unregister(detail)
-        XCTAssertEqual(coordinator.currentContext, .tab(AppTab.search.rawValue))
+        XCTAssertEqual(coordinator.currentContext, .tab(AppTab.chat.rawValue))
 
-        coordinator.unregister(offscreenSearch)
-        XCTAssertEqual(coordinator.currentContext, .tab(AppTab.search.rawValue))
+        coordinator.unregister(offscreenChat)
+        XCTAssertEqual(coordinator.currentContext, .tab(AppTab.chat.rawValue))
     }
  
     @MainActor
@@ -81,7 +81,7 @@ final class AgentContractsTests: XCTestCase {
         let coordinator = AppNavigationCoordinator.shared
         coordinator.resetForTesting()
         defer { coordinator.resetForTesting() }
-        coordinator.setRootContext(.tab(AppTab.categories.rawValue))
+        coordinator.setRootContext(.tab(AppTab.home.rawValue))
         let browser = coordinator.register(.tab("browser:category:恋爱"))
         XCTAssertEqual(coordinator.currentContext, .tab("browser:category:恋爱"))
 
@@ -90,7 +90,7 @@ final class AgentContractsTests: XCTestCase {
 
         coordinator.setSelectedTab(AppTab.profile.rawValue)
         XCTAssertEqual(coordinator.currentContext, .tab(AppTab.profile.rawValue))
-        coordinator.setSelectedTab(AppTab.categories.rawValue)
+        coordinator.setSelectedTab(AppTab.home.rawValue)
         XCTAssertEqual(coordinator.currentContext, .tab("browser:category:恋爱"))
         coordinator.unregister(browser)
     }
@@ -676,6 +676,86 @@ final class AgentContractsTests: XCTestCase {
         XCTAssertEqual(deletedIDs, [item.comicID])
     }
 
+    @MainActor
+    func testDesiredFavoriteAndLikeDiscardCrossSessionCompletionsWithoutCachingResult() async {
+        let favorite = AgentFavoriteItem(
+            comicID: "comic-1",
+            title: "Comic 1",
+            author: "Author",
+            chapterCount: 1,
+            finished: false
+        )
+        var generation: UInt64 = 1
+        var isLoggedIn = true
+
+        await withSuspendedCallGate { (actionGate: SuspendedCallGate<(String, UInt64), ActionResponse>) in
+            let service = AgentCommandService(
+                userProvider: StubAgentUserProvider(),
+                libraryProvider: StubAgentLibraryProvider(favorites: [favorite], offline: []),
+                downloadProvider: StubAgentDownloadProvider(),
+                sessionIsLoggedIn: { isLoggedIn },
+                sessionGenerationProvider: { generation },
+                comicDetailProvider: { id, _ in
+                    ComicDetail(id: id, title: "Comic 1", isFavourite: false, isLiked: false)
+                },
+                likeComicProvider: { id, gen in try await actionGate.suspend(input: ("like:\(id)", gen)) },
+                favoriteComicProvider: { id, gen in try await actionGate.suspend(input: ("fav:\(id)", gen)) }
+            )
+            _ = await service.execute(.favoritePage(page: 1, sort: .dd), sessionID: agentTestSessionID)
+
+            let favTask = Task {
+                await service.execute(
+                    .setFavorited(comicID: "comic-1", isFavorited: true, commandID: "cmd-fav-1"),
+                    sessionID: agentTestSessionID,
+                    confirmed: true
+                )
+            }
+            guard let favCall = await actionGate.nextCall(description: "agent favorite request") else {
+                favTask.cancel()
+                return
+            }
+            XCTAssertEqual(favCall.input.1, 1)
+
+            generation = 2
+            favCall.continuation.resume(returning: ActionResponse(action: "favourite"))
+            let crossSessionFav = await favTask.value
+            XCTAssertEqual(crossSessionFav, .loginRequired)
+
+            // Switching back with no confirmed cache entry must not replay a stale cached success.
+            let freshTask = Task {
+                await service.execute(
+                    .setFavorited(comicID: "comic-1", isFavorited: true, commandID: "cmd-fav-1"),
+                    sessionID: agentTestSessionID,
+                    confirmed: true
+                )
+            }
+            guard let secondFavCall = await actionGate.nextCall(description: "fresh session favorite request") else {
+                freshTask.cancel()
+                return
+            }
+            XCTAssertEqual(secondFavCall.input.1, 2)
+            secondFavCall.continuation.resume(returning: ActionResponse(action: "favourite"))
+            let committedFav = await freshTask.value
+            XCTAssertEqual(committedFav, .desiredStateApplied(comicID: "comic-1", isLiked: nil, isFavorited: true))
+
+            let likeTask = Task {
+                await service.execute(
+                    .setLiked(comicID: "comic-1", isLiked: true, commandID: "cmd-like-1"),
+                    sessionID: agentTestSessionID,
+                    confirmed: true
+                )
+            }
+            guard let likeCall = await actionGate.nextCall(description: "agent like request") else {
+                likeTask.cancel()
+                return
+            }
+            isLoggedIn = false
+            likeCall.continuation.resume(returning: ActionResponse(action: "like"))
+            let loggedOutLike = await likeTask.value
+            XCTAssertEqual(loggedOutLike, .loginRequired)
+        }
+    }
+
     private func makeSummary() throws -> ComicSummary {
         let data = Data(
             """
@@ -694,7 +774,7 @@ final class AgentContractsTests: XCTestCase {
 }
 
 private actor StubAgentUserProvider: AgentUserProvider {
-    func currentUser() async throws -> AgentUserSnapshot {
+    func currentUser(generation: UInt64) async throws -> AgentUserSnapshot {
         AgentUserSnapshot(displayName: "Test", level: 1, exp: 0, isPunched: false, favoriteCount: nil)
     }
 }
@@ -710,7 +790,7 @@ private actor StubAgentLibraryProvider: AgentLibraryProvider {
         self.storageBytes = storageBytes ?? offline.reduce(0) { $0 + $1.byteCount }
     }
 
-    func favoritePage(page: Int, sort: ComicSortType) async throws -> [AgentFavoriteItem] {
+    func favoritePage(page: Int, sort: ComicSortType, generation: UInt64) async throws -> [AgentFavoriteItem] {
         favorites
     }
 

@@ -42,6 +42,31 @@ struct ShirayukiApp: App {
                 apiKey: "ui-test-api-key"
             )
         }
+        if ProcessInfo.processInfo.arguments.contains("--ui-test-home-layout") {
+            FeedAutoPreviewStore.shared.isEnabled = true
+            AppRankDisplayStore.shared.setDisplay(.tags)
+            AppRankDisplayStore.shared.setMaxTagCount(3)
+        }
+        if ProcessInfo.processInfo.arguments.contains(ScreenshotMockMode.uiTestResetAgentPositionArgument) {
+            UserDefaults.standard.removeObject(forKey: "agent_floating_button_x")
+            UserDefaults.standard.removeObject(forKey: "agent_floating_button_y")
+        }
+        if ScreenshotMockMode.isShowcaseCapture {
+            localization.setLanguage(ScreenshotMockMode.preferredLanguage)
+            appearance.setThemeMode(ScreenshotMockMode.preferredTheme)
+        }
+        if ScreenshotMockMode.isEnabled {
+            FeedAutoPreviewStore.shared.isEnabled = false
+            AppRankDisplayStore.shared.setDisplay(.tags)
+            AppRankDisplayStore.shared.setMaxTagCount(3)
+            AppReaderSettingsStore.shared.setReadMode(.vertical)
+            AppReaderSettingsStore.shared.setShowPageNumbers(true)
+            AppReaderSettingsStore.shared.setMenuLocked(false)
+            FeedPreferenceStore.shared.isPersonalizationEnabled = true
+            for comic in ScreenshotMockFixtures.recommendedComics {
+                ReaderProgressStore.shared.clearProgress(for: comic.id)
+            }
+        }
         #endif
         let sessions = FileAgentSessionRepository()
         let commands = AgentCommandService(
@@ -49,6 +74,7 @@ struct ShirayukiApp: App {
             blockedWords: blockedWords,
             pageContent: agentPageContent,
             sessionIsLoggedIn: { appState.isLoggedIn },
+            sessionGenerationProvider: { appState.sessionGeneration },
             llmConfiguration: { llmSettings.configuration },
             llmHasAPIKey: { llmSettings.hasAPIKey },
             riskAuthorizationEnabled: { llmSettings.riskAuthorizationEnabled }
@@ -59,6 +85,14 @@ struct ShirayukiApp: App {
             appState: appState,
             llmSettings: llmSettings
         )
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--ui-test-agent-showcase") {
+            runtime.seedShowcaseConversationForTesting(
+                includeTyping: !ProcessInfo.processInfo.arguments.contains("--ui-test-agent-no-typing")
+            )
+            navigation.requestTab(.chat)
+        }
+        #endif
 
         _appState = StateObject(wrappedValue: appState)
         _localization = StateObject(wrappedValue: localization)
@@ -83,13 +117,19 @@ struct ShirayukiApp: App {
                 .environmentObject(agentPageContent)
                 .environment(\.locale, localization.locale)
                 .preferredColorScheme(appearance.themeMode.colorScheme)
+                .tint(Color.almaMint)
+                #if DEBUG
+                .modifier(DebugDynamicTypeOverrideModifier())
+                #endif
         }
     }
 
     @ViewBuilder
     private var rootView: some View {
         #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--ui-test-agent-surfaces") {
+        if NSClassFromString("XCTestCase") != nil {
+            Color.clear
+        } else if ProcessInfo.processInfo.arguments.contains("--ui-test-agent-surfaces") {
             AgentUITestSurfaceHost()
         } else {
             MainTabView()
@@ -99,3 +139,20 @@ struct ShirayukiApp: App {
         #endif
     }
 }
+
+#if DEBUG
+private struct DebugDynamicTypeOverrideModifier: ViewModifier {
+    private var usesAccessibility2: Bool {
+        ProcessInfo.processInfo.arguments.contains("--ui-test-dynamic-type-accessibility2")
+    }
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if usesAccessibility2 {
+            content.environment(\.dynamicTypeSize, .accessibility2)
+        } else {
+            content
+        }
+    }
+}
+#endif

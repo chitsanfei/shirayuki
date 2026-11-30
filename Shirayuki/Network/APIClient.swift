@@ -69,6 +69,7 @@ actor APIClient {
     
     private var baseURL: String = "https://picaapi.picacomic.com/"
     private var token: String = ""
+    private var sessionGeneration: UInt64 = 0
     private let session: URLSession
     // Debounce concurrent 401 responses so AppState receives only one
     // unauthorized notification within the recovery window.
@@ -88,14 +89,12 @@ actor APIClient {
         self.baseURL = url
     }
     
-    /// Installs the bearer token used by signed authenticated requests.
-    func setToken(_ token: String) {
+    /// Installs or clears the bearer token for the current session owner.
+    func setToken(_ token: String, generation: UInt64) {
+        guard generation >= sessionGeneration else { return }
+        sessionGeneration = generation
         self.token = token
-    }
-    
-    /// Removes the in-memory bearer token after logout or authorization failure.
-    func clearToken() {
-        self.token = ""
+        lastUnauthorizedNotificationAt = nil
     }
 
     private var defaultHeaders: [String: String] {
@@ -138,9 +137,10 @@ actor APIClient {
         _ method: HTTPMethod,
         path: String,
         query: [String: String]? = nil,
-        retry: Bool = true
+        retry: Bool = true,
+        expectedGeneration: UInt64? = nil
     ) async throws -> T {
-        try await request(method, path: path, query: query, bodyData: nil, retry: retry)
+        try await request(method, path: path, query: query, bodyData: nil, retry: retry, expectedGeneration: expectedGeneration)
     }
 
     /// Encodes an HTTP body, sends the signed request, and decodes its response.
@@ -165,15 +165,18 @@ actor APIClient {
         path: String,
         query: [String: String]?,
         bodyData: Data?,
-        retry: Bool
+        retry: Bool,
+        expectedGeneration: UInt64? = nil
     ) async throws -> T {
+        let generation = expectedGeneration ?? sessionGeneration
         let maxRetries = retry ? 3 : 1
         var lastError: Error?
         
         for attempt in 0..<maxRetries {
+            guard generation == sessionGeneration else { throw CancellationError() }
             try Task.checkCancellation()
             do {
-                return try await performRequest(method, path: path, query: query, bodyData: bodyData)
+                return try await performRequest(method, path: path, query: query, bodyData: bodyData, generation: generation)
             } catch is CancellationError {
                 throw CancellationError()
             } catch let error as APIError {
@@ -212,8 +215,15 @@ actor APIClient {
         _ method: HTTPMethod,
         path: String,
         query: [String: String]? = nil,
-        bodyData: Data? = nil
+        bodyData: Data?,
+        generation: UInt64
     ) async throws -> T {
+        guard generation == sessionGeneration else { throw CancellationError() }
+        #if DEBUG
+        if ScreenshotMockMode.isEnabled {
+            throw APIError.serverError(503, "Network disabled in screenshot mock mode")
+        }
+        #endif
         try Task.checkCancellation()
 
         guard let baseURL = URL(string: baseURL),
@@ -250,6 +260,7 @@ actor APIClient {
         request.httpMethod = method.rawValue
         request.timeoutInterval = 20
         
+        let usedToken = !token.isEmpty
         let headers = getHeaders(url: signaturePath, method: method)
         for (key, value) in headers {
             request.setValue(value, forHTTPHeaderField: key)
@@ -289,6 +300,7 @@ actor APIClient {
             }
             throw APIError.serverError(400, AppLocalization.text("api.badRequest"))
         case 401:
+            guard generation == sessionGeneration, usedToken else { throw APIError.unauthorized }
             token = ""
             // Emit at most one unauthorized notification every five seconds.
             let now = Date()
@@ -302,7 +314,7 @@ actor APIClient {
             if shouldNotify {
                 lastUnauthorizedNotificationAt = now
                 Task { @MainActor in
-                    NotificationCenter.default.post(name: .apiClientDidReceiveUnauthorized, object: nil)
+                    NotificationCenter.default.post(name: .apiClientDidReceiveUnauthorized, object: generation)
                 }
             }
             throw APIError.unauthorized

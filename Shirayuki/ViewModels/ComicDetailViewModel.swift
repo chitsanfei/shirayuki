@@ -24,20 +24,55 @@ final class ComicDetailViewModel: ObservableViewModel {
     @Published var offlineRecord: OfflineComicRecord?
     
     let comicId: String
+    /// Identifies the `loadDetail()` call that currently owns `isLoading`.
+    private var activeLoadID: UUID?
+    private let appState: AppState
+    private let preferences: FeedPreferenceStore
+    private let likeAction: @Sendable (String, UInt64) async throws -> ActionResponse
+    private let favoriteAction: @Sendable (String, UInt64) async throws -> ActionResponse
     private var downloadTask: Task<Void, Never>?
     private var downloadJobID: String?
     
-    init(comicId: String) {
+    init(
+        comicId: String,
+        appState: AppState? = nil,
+        preferences: FeedPreferenceStore? = nil,
+        likeAction: @escaping @Sendable (String, UInt64) async throws -> ActionResponse = { id, generation in
+            try await PicaAPIService.shared.likeComic(id: id, generation: generation)
+        },
+        favoriteAction: @escaping @Sendable (String, UInt64) async throws -> ActionResponse = { id, generation in
+            try await PicaAPIService.shared.favoriteComic(id: id, generation: generation)
+        }
+    ) {
         self.comicId = comicId
+        self.appState = appState ?? .shared
+        self.preferences = preferences ?? .shared
+        self.likeAction = likeAction
+        self.favoriteAction = favoriteAction
     }
     
     func loadDetail() async {
+        let capturedGeneration = appState.isLoggedIn ? appState.sessionGeneration : nil
+        let loadID = UUID()
+        activeLoadID = loadID
         isLoading = true
         errorMessage = nil
         readProgress = ReaderProgressStore.shared.progress(for: comicId)
-        defer { isLoading = false }
+        defer {
+            // Only the load that still owns `isLoading` may clear it, so a stale
+            // exit cannot leave the screen stuck on a spinner after a session
+            // change and cannot clear a newer load's flag either.
+            if activeLoadID == loadID {
+                isLoading = false
+                activeLoadID = nil
+            }
+        }
         do {
-            let detail = try await PicaAPIService.shared.fetchComicDetail(id: comicId)
+            let detail = try await PicaAPIService.shared.fetchComicDetail(
+                id: comicId,
+                generation: capturedGeneration
+            )
+            guard capturedGeneration == nil || appState.sessionGeneration == capturedGeneration else { return }
             comic = detail
             isLiked = detail.isLiked
             isFavorited = detail.isFavourite
@@ -47,19 +82,25 @@ final class ComicDetailViewModel: ObservableViewModel {
 
             do {
                 let chaptersResult = try await chaptersTask
+                guard capturedGeneration == nil || appState.sessionGeneration == capturedGeneration else { return }
                 chapters = chaptersResult.sorted { $0.order < $1.order }
             } catch {
+                guard capturedGeneration == nil || appState.sessionGeneration == capturedGeneration else { return }
                 chapters = []
                 handleError(error)
             }
 
             do {
-                recommendations = try await recommendTask
+                let recs = try await recommendTask
+                guard capturedGeneration == nil || appState.sessionGeneration == capturedGeneration else { return }
+                recommendations = recs
             } catch {
+                guard capturedGeneration == nil || appState.sessionGeneration == capturedGeneration else { return }
                 recommendations = []
             }
             await refreshOfflineRecord()
         } catch {
+            guard capturedGeneration == nil || appState.sessionGeneration == capturedGeneration else { return }
             comic = nil
             chapters = []
             recommendations = []
@@ -76,21 +117,52 @@ final class ComicDetailViewModel: ObservableViewModel {
     }
     
     func toggleLike() async {
+        guard appState.isLoggedIn else { return }
+        let capturedGeneration = appState.sessionGeneration
+        let capturedScope = appState.accountScope
         do {
-            _ = try await PicaAPIService.shared.likeComic(id: comicId)
+            _ = try await likeAction(comicId, capturedGeneration)
+            guard appState.isCurrentAuthenticatedSession(capturedGeneration),
+                  capturedScope == nil || appState.accountScope == capturedScope else { return }
             isLiked.toggle()
+            let tags = memoryTags
+            preferences.recordTagSignal(
+                .like,
+                tags: tags,
+                weight: isLiked ? 2 : -0.6,
+                count: isLiked
+            )
         } catch {
+            guard appState.isCurrentAuthenticatedSession(capturedGeneration),
+                  capturedScope == nil || appState.accountScope == capturedScope else { return }
             handleError(error)
         }
     }
 
     func toggleFavorite() async {
+        guard appState.isLoggedIn else { return }
+        let capturedGeneration = appState.sessionGeneration
+        let capturedScope = appState.accountScope
         do {
-            _ = try await PicaAPIService.shared.favoriteComic(id: comicId)
+            _ = try await favoriteAction(comicId, capturedGeneration)
+            guard appState.isCurrentAuthenticatedSession(capturedGeneration),
+                  capturedScope == nil || appState.accountScope == capturedScope else { return }
             isFavorited.toggle()
+            if isFavorited {
+                preferences.markFavorite(comicID: comicId, tags: memoryTags)
+            } else {
+                preferences.markUnfavorite(comicID: comicId, tags: memoryTags)
+            }
         } catch {
+            guard appState.isCurrentAuthenticatedSession(capturedGeneration),
+                  capturedScope == nil || appState.accountScope == capturedScope else { return }
             handleError(error)
         }
+    }
+
+    private var memoryTags: [String] {
+        guard let comic else { return [] }
+        return comic.tags + comic.categories
     }
 
     func refreshOfflineRecord() async {

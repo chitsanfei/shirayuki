@@ -4,56 +4,36 @@ import SwiftUI
 struct MainTabView: View {
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var navigation: AppNavigationCoordinator
+    @EnvironmentObject private var agentUIState: AgentUIState
     @EnvironmentObject private var appearance: AppAppearanceStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    #if DEBUG
+    @State private var selectedTab: AppTab = ProcessInfo.processInfo.arguments.contains("--ui-test-agent-showcase")
+        ? .chat
+        : .home
+    #else
     @State private var selectedTab: AppTab = .home
-    
+    #endif
+    @State private var isKeyboardVisible = false
+    @State private var isContextSuppressingAgent = false
+
     var body: some View {
-        AgentOverlayHost(context: rootContext, isRoot: true) {
-            ZStack {
-                switch appState.startupState {
-                case .loading(let phase):
-                    StartupStatusView(phase: phase)
-                        .transition(appearance.motionProfile(systemReduceMotion: reduceMotion).sessionTransition)
-                case .readyAuthenticated:
-                    authenticatedTabs
-                        .transition(appearance.motionProfile(systemReduceMotion: reduceMotion).sessionTransition)
-                case .readyUnauthenticated:
-                    LoginView()
-                        .transition(appearance.motionProfile(systemReduceMotion: reduceMotion).sessionTransition)
-                case .failed(let message):
-                    StartupFailureView(
-                        message: message,
-                        retry: appState.retryStartup,
-                        login: appState.logout
-                    )
-                    .transition(appearance.motionProfile(systemReduceMotion: reduceMotion).sessionTransition)
-                }
-            }
+        shellContent
             .animation(
                 appearance.motionProfile(systemReduceMotion: reduceMotion).agentAnimation,
                 value: appState.startupState
             )
-            .ignoresSafeArea(.keyboard)
-            .onChange(of: navigation.pendingComicID) { _, comicID in
-                guard comicID != nil else { return }
-                switch navigation.currentContext {
-                case .detail:
-                    break
-                case .tab(let value) where value == AppTab.home.rawValue
-                    || value == AppTab.search.rawValue || value.hasPrefix("browser:"):
-                    break
-                default:
-                    selectedTab = .home
+            .animation(.easeOut(duration: 0.20), value: isKeyboardVisible)
+            .animation(.easeOut(duration: 0.22), value: showsTabBar)
+            .observeKeyboardVisibility($isKeyboardVisible)
+            .onAppear {
+                navigation.setRootContext(rootContext)
+                if case .tab(let tab) = rootContext {
+                    navigation.setSelectedTab(tab)
                 }
-            }
-            .onChange(of: navigation.pendingReaderRequest) { _, request in
-                guard let request else { return }
-                if case .detail(let comicID) = navigation.currentContext,
-                   comicID == request.comicID {
-                    return
-                }
-                selectedTab = .home
+                consumeRequestedTab()
+                syncFloatingAgentAllowlist()
             }
             .onChange(of: selectedTab) { _, tab in
                 navigation.setSelectedTab(tab.rawValue)
@@ -61,15 +41,191 @@ struct MainTabView: View {
                     navigation.setRootContext(.tab(tab.rawValue))
                 }
             }
-            .onChange(of: appState.startupState) { _, _ in
+            .onChange(of: appState.startupState) { _, state in
                 navigation.setRootContext(rootContext)
+                if case .readyAuthenticated = state {
+                    consumeRequestedTab()
+                    Task { await autoRefreshMemoryIfNeeded() }
+                }
+                syncFloatingAgentAllowlist()
             }
-            .onAppear {
-                navigation.setRootContext(rootContext)
-                if case .tab(let tab) = rootContext {
-                    navigation.setSelectedTab(tab)
+            .onChange(of: shouldAllowFloatingAgent) { _, _ in
+                syncFloatingAgentAllowlist()
+            }
+            .onDisappear {
+                if isContextSuppressingAgent {
+                    isContextSuppressingAgent = false
+                    agentUIState.restore()
                 }
             }
+            .onChange(of: scenePhase) { _, phase in
+                guard phase == .active else { return }
+                Task {
+                    await appState.ensureUserProfileLoadedIfNeeded()
+                    await autoRefreshMemoryIfNeeded()
+                }
+            }
+            .task {
+                await appState.ensureUserProfileLoadedIfNeeded()
+                await autoRefreshMemoryIfNeeded()
+            }
+            .onChange(of: navigation.requestedTab) { _, _ in
+                consumeRequestedTab()
+            }
+            .onChange(of: navigation.pendingComicID) { _, comicID in
+                guard comicID != nil else { return }
+                if selectedTab == .profile {
+                    selectedTab = .home
+                }
+            }
+            .onChange(of: navigation.pendingReaderRequest) { _, request in
+                guard request != nil else { return }
+                if selectedTab == .profile {
+                    selectedTab = .home
+                }
+            }
+    }
+
+    private var usesNativeTabs: Bool {
+        #if os(iOS) || os(macOS) || os(visionOS)
+        if #available(iOS 26.0, macOS 26.0, visionOS 26.0, *) {
+            return true
+        }
+        #endif
+        return false
+    }
+
+    @ViewBuilder
+    private var shellContent: some View {
+        switch appState.startupState {
+        case .loading(let phase):
+            StartupStatusView(phase: phase)
+                .transition(appearance.motionProfile(systemReduceMotion: reduceMotion).sessionTransition)
+        case .readyAuthenticated:
+            AgentOverlayHost(context: .tab(selectedTab.rawValue), isRoot: true) {
+                authenticatedShell
+            }
+            .transition(appearance.motionProfile(systemReduceMotion: reduceMotion).sessionTransition)
+        case .readyUnauthenticated:
+            LoginView()
+                .transition(appearance.motionProfile(systemReduceMotion: reduceMotion).sessionTransition)
+        case .failed(let message):
+            StartupFailureView(
+                message: message,
+                retry: appState.retryStartup,
+                login: appState.logout
+            )
+            .transition(appearance.motionProfile(systemReduceMotion: reduceMotion).sessionTransition)
+        }
+    }
+
+    @ViewBuilder
+    private var authenticatedShell: some View {
+        if usesNativeTabs {
+            // Native TabView owns its safe area; do not reserve a second tab bar.
+            authenticatedRoot
+                .environment(\.glassTabBarReservedHeight, 0)
+        } else {
+            ZStack(alignment: .bottom) {
+                authenticatedRoot
+                    .environment(
+                        \.glassTabBarReservedHeight,
+                        showsTabBar ? GlassTabBarMetrics.reservedHeight : 0
+                    )
+
+                if showsTabBar {
+                    GlassTabBar(selection: $selectedTab)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .zIndex(2)
+                        .ignoresSafeArea(.keyboard, edges: .bottom)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var authenticatedRoot: some View {
+        #if os(iOS) || os(macOS) || os(visionOS)
+        if #available(iOS 26.0, macOS 26.0, visionOS 26.0, *) {
+            nativeTabView
+        } else {
+            legacyTabContent
+        }
+        #else
+        legacyTabContent
+        #endif
+    }
+
+    #if os(iOS) || os(macOS) || os(visionOS)
+    @available(iOS 26.0, macOS 26.0, visionOS 26.0, *)
+    private var nativeTabView: some View {
+        TabView(selection: $selectedTab) {
+            Tab(value: AppTab.home) {
+                HomeView()
+            } label: {
+                Label(AppTab.home.title, systemImage: AppTab.home.icon)
+            }
+
+            Tab(value: AppTab.chat) {
+                ChatTabView()
+            } label: {
+                Label(AppTab.chat.title, systemImage: AppTab.chat.icon)
+            }
+
+            Tab(value: AppTab.profile) {
+                ProfileView()
+            } label: {
+                Label(AppTab.profile.title, systemImage: AppTab.profile.icon)
+            }
+        }
+        .tabViewStyle(.tabBarOnly)
+        #if os(iOS)
+        .tabBarMinimizeBehavior(.never)
+        #endif
+    }
+    #endif
+
+    @ViewBuilder
+    private var legacyTabContent: some View {
+        switch selectedTab {
+        case .home:
+            HomeView()
+        case .chat:
+            ChatTabView()
+        case .profile:
+            ProfileView()
+        }
+    }
+
+    private var isAuthenticated: Bool {
+        if case .readyAuthenticated = appState.startupState {
+            return true
+        }
+        return false
+    }
+
+    /// The floating fallback bar belongs to the three root tabs only.
+    private var showsTabBar: Bool {
+        guard isAuthenticated, !isKeyboardVisible else { return false }
+        if navigation.currentContext.isHomeTabSurface {
+            return true
+        }
+        guard case .tab(let rawValue) = navigation.currentContext else { return false }
+        return AppTab(rawValue: rawValue) != nil
+    }
+
+    private var shouldAllowFloatingAgent: Bool {
+        isAuthenticated && navigation.currentContext.allowsFloatingAgent
+    }
+
+    private func syncFloatingAgentAllowlist() {
+        let shouldSuppress = !shouldAllowFloatingAgent
+        if shouldSuppress && !isContextSuppressingAgent {
+            isContextSuppressingAgent = true
+            agentUIState.suppress()
+        } else if !shouldSuppress && isContextSuppressingAgent {
+            isContextSuppressingAgent = false
+            agentUIState.restore()
         }
     }
 
@@ -82,29 +238,25 @@ struct MainTabView: View {
         }
     }
 
-    private var authenticatedTabs: some View {
-        TabView(selection: $selectedTab) {
-            HomeView()
-                .tabItem {
-                    Label(AppTab.home.title, systemImage: AppTab.home.icon)
-                }
-                .tag(AppTab.home)
-            CategoriesView()
-                .tabItem {
-                    Label(AppTab.categories.title, systemImage: AppTab.categories.icon)
-                }
-                .tag(AppTab.categories)
-            SearchView()
-                .tabItem {
-                    Label(AppTab.search.title, systemImage: AppTab.search.icon)
-                }
-                .tag(AppTab.search)
-            ProfileView()
-                .tabItem {
-                    Label(AppTab.profile.title, systemImage: AppTab.profile.icon)
-                }
-                .tag(AppTab.profile)
-        }
+    private func autoRefreshMemoryIfNeeded() async {
+        guard isAuthenticated else { return }
+        #if DEBUG
+        if ScreenshotMockMode.isEnabled { return }
+        #endif
+        let memory = UserMemoryStore.shared
+        guard memory.autoRefreshEnabled else { return }
+        let language = AppLocalization.shared.language.promptName
+        await memory.autoRefreshIfNeeded(
+            behaviorDigest: FeedPreferenceStore.shared.behaviorDigest(languageName: language),
+            languageName: language,
+            llmSettings: LLMSettingsStore.shared
+        )
+    }
+
+    private func consumeRequestedTab() {
+        guard isAuthenticated else { return }
+        guard let requested = navigation.consumeRequestedTab() else { return }
+        selectedTab = requested
     }
 }
 
@@ -166,22 +318,7 @@ private struct StartupFailureView: View {
 }
 
 private var startupBackground: some View {
-    LinearGradient(
-        colors: [Color.accentColor.opacity(0.22), startupBackgroundColor],
-        startPoint: .topLeading,
-        endPoint: .bottomTrailing
-    )
-    .ignoresSafeArea()
-}
-
-private var startupBackgroundColor: Color {
-    #if canImport(UIKit)
-    Color(uiColor: .systemBackground)
-    #elseif canImport(AppKit)
-    Color(nsColor: .windowBackgroundColor)
-    #else
-    Color.white
-    #endif
+    AppGlassBackdrop()
 }
 
 #if DEBUG
@@ -192,6 +329,7 @@ struct AgentUITestSurfaceHost: View {
         case downloadOptions
         case offlineDownload
         case comicActions
+        case settings
 
         var id: String { rawValue }
     }
@@ -211,7 +349,9 @@ struct AgentUITestSurfaceHost: View {
             offlineOnly: true
         )
         reader.images = [
-            ChapterImage(uid: "fixture-image", id: "fixture-image", offlineURL: "fixture://image")
+            ChapterImage(uid: "fixture-image-1", id: "fixture-image-1", offlineURL: HomeUITestFixtures.portraitURL),
+            ChapterImage(uid: "fixture-image-2", id: "fixture-image-2", offlineURL: HomeUITestFixtures.landscapeURL),
+            ChapterImage(uid: "fixture-image-3", id: "fixture-image-3", offlineURL: HomeUITestFixtures.squareURL)
         ]
         reader.currentChapterTitle = chapter.title
         reader.showToolbar = true
@@ -250,8 +390,16 @@ struct AgentUITestSurfaceHost: View {
                         isReaderPresented = true
                     }
                     .accessibilityIdentifier("readerFixtureButton")
+
+                    Button("Settings") {
+                        presentedSurface = .settings
+                    }
+                    .accessibilityIdentifier("settingsFixtureButton")
                 }
                 .padding(24)
+            }
+            .task {
+                await HomeUITestFixtures.ensureImagesSeeded()
             }
             .sheet(item: $presentedSurface) { surface in
                 switch surface {
@@ -275,6 +423,8 @@ struct AgentUITestSurfaceHost: View {
                         )
                 case .comicActions:
                     ComicActionUITestSurface()
+                case .settings:
+                    SettingsSheet()
                 }
             }
             #if os(iOS)

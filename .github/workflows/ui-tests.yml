@@ -1,0 +1,364 @@
+name: Run UI Tests
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+    branches:
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ui-tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-ui-tests:
+    name: Build UI Test Products
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        id: xcode
+        run: |
+          set -euo pipefail
+          for xcode_path in \
+            "/Applications/Xcode_26.5.app/Contents/Developer" \
+            "/Applications/Xcode_26.4.1.app/Contents/Developer" \
+            "/Applications/Xcode_26.4.app/Contents/Developer" \
+            "/Applications/Xcode_26.2.app/Contents/Developer" \
+            "/Applications/Xcode.app/Contents/Developer"; do
+            if [[ -d "$xcode_path" ]]; then
+              sudo xcode-select -s "$xcode_path"
+              break
+            fi
+          done
+          xcodebuild -version
+          version="$(xcodebuild -version | tr '\n' ' ' | sed -E 's/[^A-Za-z0-9._-]+/-/g')"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Resolve iOS Simulator destination
+        id: simulator
+        run: |
+          set -euo pipefail
+          SDK_VER="$(xcrun --sdk iphonesimulator --show-sdk-version)"
+          device_id="$(
+            xcrun simctl list -j devices available devicetypes runtimes | SDK_VER="$SDK_VER" /usr/bin/ruby -rjson -e '
+              payload = JSON.parse(STDIN.read)
+              preferred = ["iPhone 17", "iPhone 16", "iPhone 15"]
+              sdk_major_minor = ENV["SDK_VER"].to_s.split(".").first(2).map(&:to_i)
+              runtimes = (payload["runtimes"] || [])
+                .select { |r| r["isAvailable"] == true && r["name"].to_s.start_with?("iOS") }
+              ver_key = ->(r) { r["version"].to_s.split(".").map(&:to_i) }
+              rt_by_id = runtimes.each_with_object({}) { |r, h| h[r["identifier"]] = r }
+
+              candidates = []
+              payload.fetch("devices", {}).each do |rt_id, devs|
+                rt = rt_by_id[rt_id]
+                next unless rt
+                rt_ver = ver_key.call(rt)
+                sdk_match = rt_ver.first(2) == sdk_major_minor ? 0 : 1
+                devs.each do |d|
+                  next unless d["isAvailable"] == true
+                  prio = preferred.index(d["name"].to_s)
+                  next unless prio
+                  candidates << {
+                    udid: d["udid"],
+                    booted: d["state"] == "Booted" ? 0 : 1,
+                    sdk_match: sdk_match,
+                    prio: prio,
+                    ver: rt_ver
+                  }
+                end
+              end
+
+              best = candidates.min_by { |c| [c[:booted], c[:sdk_match], c[:prio], c[:ver].map(&:-@)] }
+              if best
+                puts best[:udid]
+                exit 0
+              end
+
+              # /usr/bin/ruby is the macOS base-system Ruby 2.6, which has no
+              # Enumerable#filter_map. Pick the runtime first and keep only
+              # device types compatible with it before printing CREATE.
+              rt = runtimes.max_by { |r| [ver_key.call(r).first(2) == sdk_major_minor ? 1 : 0, ver_key.call(r)] }
+              abort("No iOS simulator runtime available") unless rt
+
+              supported = (rt["supportedDeviceTypes"] || []).map { |d| d["identifier"] }
+              device_types = (payload["devicetypes"] || []).select do |d|
+                supported.empty? || supported.include?(d["identifier"])
+              end
+
+              dt = nil
+              preferred.each do |name|
+                dt = device_types.find { |d| d["name"] == name }
+                break if dt
+              end
+
+              # Deterministic fallback: the newest supported iPhone device type.
+              if dt.nil?
+                iphones = device_types.select { |d| d["name"].to_s.start_with?("iPhone") }
+                standard = iphones.reject { |d| d["name"].to_s.include?("Duo") }
+                pool = standard.empty? ? iphones : standard
+                iphone_version = ->(d) { d["name"].to_s.scan(/\d+/).map(&:to_i) }
+                dt = pool.sort_by { |d| iphone_version.call(d) }.last
+              end
+
+              abort("No iPhone simulator device type or iOS runtime available") unless dt && rt
+              puts "CREATE\tShirayuki CI #{dt["name"]}\t#{dt["identifier"]}\t#{rt["identifier"]}"
+            '
+          )"
+
+          if [[ "$device_id" == CREATE$'\t'* ]]; then
+            IFS=$'\t' read -r _ sim_name dt_id rt_id <<< "$device_id"
+            device_id="$(xcrun simctl create "$sim_name" "$dt_id" "$rt_id")"
+          fi
+
+          echo "Selected simulator: $device_id (SDK $SDK_VER)"
+          echo "destination=platform=iOS Simulator,arch=arm64,id=$device_id" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Xcode DerivedData intermediates
+        uses: actions/cache@v4
+        with:
+          path: |
+            /tmp/shirayuki-dd/ModuleCache.noindex
+            /tmp/shirayuki-dd/SourcePackages
+            /tmp/shirayuki-dd/Build/Intermediates.noindex
+          key: xcode-dd-ui-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('Shirayuki.xcodeproj/**', 'Package.swift') }}-${{ github.sha }}
+          restore-keys: |
+            xcode-dd-ui-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('Shirayuki.xcodeproj/**', 'Package.swift') }}-
+            xcode-dd-ui-${{ runner.os }}-${{ steps.xcode.outputs.version }}-
+
+      - name: Build for testing
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/shirayuki-dd/Build/Products
+          xcodebuild \
+            -project Shirayuki.xcodeproj \
+            -scheme Shirayuki \
+            -configuration Debug \
+            -destination "${{ steps.simulator.outputs.destination }}" \
+            -derivedDataPath /tmp/shirayuki-dd \
+            -quiet \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=YES \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            ENABLE_PREVIEWS=NO \
+            DEBUG_INFORMATION_FORMAT=dwarf \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            build-for-testing
+
+      - name: Package test products
+        run: |
+          set -euo pipefail
+          tar -cf /tmp/shirayuki-test-products.tar -C /tmp/shirayuki-dd Build/Products
+
+      - name: Upload test products
+        uses: actions/upload-artifact@v4
+        with:
+          name: shirayuki-ui-test-products
+          path: /tmp/shirayuki-test-products.tar
+          compression-level: 1
+          retention-days: 1
+
+  ui-tests:
+    name: Run UI Tests (${{ matrix.shard }})
+    needs: build-ui-tests
+    runs-on: macos-26
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          - agent-and-launch
+          - feed-reader-and-showcase
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          set -euo pipefail
+          for xcode_path in \
+            "/Applications/Xcode_26.5.app/Contents/Developer" \
+            "/Applications/Xcode_26.4.1.app/Contents/Developer" \
+            "/Applications/Xcode_26.4.app/Contents/Developer" \
+            "/Applications/Xcode_26.2.app/Contents/Developer" \
+            "/Applications/Xcode.app/Contents/Developer"; do
+            if [[ -d "$xcode_path" ]]; then
+              sudo xcode-select -s "$xcode_path"
+              break
+            fi
+          done
+          xcodebuild -version
+
+      - name: Pick and boot iPhone simulator
+        id: simulator
+        run: |
+          set -euo pipefail
+          SDK_VER="$(xcrun --sdk iphonesimulator --show-sdk-version)"
+          device_id="$(
+            xcrun simctl list -j devices available devicetypes runtimes | SDK_VER="$SDK_VER" /usr/bin/ruby -rjson -e '
+              payload = JSON.parse(STDIN.read)
+              preferred = ["iPhone 17", "iPhone 16", "iPhone 15"]
+              sdk_major_minor = ENV["SDK_VER"].to_s.split(".").first(2).map(&:to_i)
+              runtimes = (payload["runtimes"] || [])
+                .select { |r| r["isAvailable"] == true && r["name"].to_s.start_with?("iOS") }
+              ver_key = ->(r) { r["version"].to_s.split(".").map(&:to_i) }
+              rt_by_id = runtimes.each_with_object({}) { |r, h| h[r["identifier"]] = r }
+
+              candidates = []
+              payload.fetch("devices", {}).each do |rt_id, devs|
+                rt = rt_by_id[rt_id]
+                next unless rt
+                rt_ver = ver_key.call(rt)
+                sdk_match = rt_ver.first(2) == sdk_major_minor ? 0 : 1
+                devs.each do |d|
+                  next unless d["isAvailable"] == true
+                  prio = preferred.index(d["name"].to_s)
+                  next unless prio
+                  candidates << {
+                    udid: d["udid"],
+                    booted: d["state"] == "Booted" ? 0 : 1,
+                    sdk_match: sdk_match,
+                    prio: prio,
+                    ver: rt_ver
+                  }
+                end
+              end
+
+              best = candidates.min_by { |c| [c[:booted], c[:sdk_match], c[:prio], c[:ver].map(&:-@)] }
+              if best
+                puts best[:udid]
+                exit 0
+              end
+
+              # /usr/bin/ruby is the macOS base-system Ruby 2.6, which has no
+              # Enumerable#filter_map. Pick the runtime first and keep only
+              # device types compatible with it before printing CREATE.
+              rt = runtimes.max_by { |r| [ver_key.call(r).first(2) == sdk_major_minor ? 1 : 0, ver_key.call(r)] }
+              abort("No iOS simulator runtime available") unless rt
+
+              supported = (rt["supportedDeviceTypes"] || []).map { |d| d["identifier"] }
+              device_types = (payload["devicetypes"] || []).select do |d|
+                supported.empty? || supported.include?(d["identifier"])
+              end
+
+              dt = nil
+              preferred.each do |name|
+                dt = device_types.find { |d| d["name"] == name }
+                break if dt
+              end
+
+              # Deterministic fallback: the newest supported iPhone device type.
+              if dt.nil?
+                iphones = device_types.select { |d| d["name"].to_s.start_with?("iPhone") }
+                standard = iphones.reject { |d| d["name"].to_s.include?("Duo") }
+                pool = standard.empty? ? iphones : standard
+                iphone_version = ->(d) { d["name"].to_s.scan(/\d+/).map(&:to_i) }
+                dt = pool.sort_by { |d| iphone_version.call(d) }.last
+              end
+
+              abort("No iPhone simulator device type or iOS runtime available") unless dt && rt
+              puts "CREATE\tShirayuki CI #{dt["name"]}\t#{dt["identifier"]}\t#{rt["identifier"]}"
+            '
+          )"
+
+          if [[ "$device_id" == CREATE$'\t'* ]]; then
+            IFS=$'\t' read -r _ sim_name dt_id rt_id <<< "$device_id"
+            device_id="$(xcrun simctl create "$sim_name" "$dt_id" "$rt_id")"
+          fi
+
+          xcrun simctl boot "$device_id" >/dev/null 2>&1 || true
+          echo "Selected simulator: $device_id (SDK $SDK_VER)"
+          echo "device_id=$device_id" >> "$GITHUB_OUTPUT"
+          echo "destination=platform=iOS Simulator,arch=arm64,id=$device_id" >> "$GITHUB_OUTPUT"
+
+      - name: Download test products
+        uses: actions/download-artifact@v4
+        with:
+          name: shirayuki-ui-test-products
+          path: /tmp/shirayuki-products-download
+
+      - name: Unpack test products and wait for simulator
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/shirayuki-dd
+          mkdir -p /tmp/shirayuki-dd
+          tar -xf /tmp/shirayuki-products-download/shirayuki-test-products.tar -C /tmp/shirayuki-dd
+          xcrun simctl bootstatus "${{ steps.simulator.outputs.device_id }}" -b
+          xcrun simctl ui "${{ steps.simulator.outputs.device_id }}" appearance light >/dev/null 2>&1 || true
+          # Pre-install and warm-launch the SUT so the first test in either shard does not absorb cold launch + AX session startup inside a 15s wait.
+          xcrun simctl install "${{ steps.simulator.outputs.device_id }}" /tmp/shirayuki-dd/Build/Products/Debug-iphonesimulator/Shirayuki.app
+          xcrun simctl launch "${{ steps.simulator.outputs.device_id }}" shizukuworld.shirayuki -uitest-unauthenticated >/dev/null 2>&1 || true
+          sleep 2
+          xcrun simctl terminate "${{ steps.simulator.outputs.device_id }}" shizukuworld.shirayuki >/dev/null 2>&1 || true
+          xcrun simctl launch "${{ steps.simulator.outputs.device_id }}" com.apple.Preferences >/dev/null 2>&1 || true
+          xcrun simctl terminate "${{ steps.simulator.outputs.device_id }}" com.apple.Preferences >/dev/null 2>&1 || true
+
+      - name: Run UI tests (${{ matrix.shard }})
+        run: |
+          set -euo pipefail
+          trap 'xcrun simctl shutdown "${{ steps.simulator.outputs.device_id }}" >/dev/null 2>&1 || true; killall -9 Simulator DTServiceHub >/dev/null 2>&1 || true' EXIT
+          result_bundle_path="$GITHUB_WORKSPACE/ShirayukiUITests-${{ matrix.shard }}.xcresult"
+          rm -rf "$result_bundle_path"
+
+          shard_one_tests=(
+            "ShirayukiUITests/ShirayukiUITestsLaunchTests"
+            "ShirayukiUITests/ShirayukiUITests/testAgentButtonOpensConversationOnLaunch"
+            "ShirayukiUITests/ShirayukiUITests/testAgentSendShowsUserMessageImmediately"
+            "ShirayukiUITests/ShirayukiUITests/testAgentSettingsUseUnifiedDeepSeekProviderForm"
+            "ShirayukiUITests/ShirayukiUITests/testAgentSessionDeletionRequiresConfirmationAndShowsNotice"
+            "ShirayukiUITests/ShirayukiUITests/testOfflineCleanupRequiresConfirmationAndShowsNotice"
+            "ShirayukiUITests/ShirayukiUITests/testSettingsSuppressesAgentButton"
+            "ShirayukiUITests/ShirayukiUITests/testContentFilterAndAppearanceSettings"
+            "ShirayukiUITests/ShirayukiUITests/testComicActionsAreEqualWidthAcrossScreen"
+            "ShirayukiUITests/ShirayukiUITests/testDebugAgentSurfaceFixturePresentsOneSurfaceAtATime"
+            "ShirayukiUITests/ShirayukiUITests/testFloatingAgentAllowlistDragPersistenceAndReaderAvoidance"
+          )
+
+          filter_args=("-skip-testing:ShirayukiTests")
+          if [[ "${{ matrix.shard }}" == "agent-and-launch" ]]; then
+            for test_id in "${shard_one_tests[@]}"; do
+              filter_args+=("-only-testing:$test_id")
+            done
+          else
+            filter_args+=("-only-testing:ShirayukiUITests")
+            for test_id in "${shard_one_tests[@]}"; do
+              filter_args+=("-skip-testing:$test_id")
+            done
+          fi
+
+          xcodebuild \
+            -project Shirayuki.xcodeproj \
+            -scheme Shirayuki \
+            -configuration Debug \
+            -destination "${{ steps.simulator.outputs.destination }}" \
+            -derivedDataPath /tmp/shirayuki-dd \
+            -resultBundlePath "$result_bundle_path" \
+            "${filter_args[@]}" \
+            -disableAutomaticPackageResolution \
+            -parallel-testing-enabled NO \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            test-without-building
+
+      - name: Upload UI test results
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Shirayuki-ui-tests-${{ matrix.shard }}-xcresult
+          path: ShirayukiUITests-${{ matrix.shard }}.xcresult
+          if-no-files-found: ignore

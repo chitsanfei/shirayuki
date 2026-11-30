@@ -106,6 +106,24 @@ nonisolated struct PicaCategory: Decodable, Identifiable, Sendable {
         case rawId = "id"
         case thumb, title, description, isWeb, active, link
     }
+
+    init(
+        rawId: String? = nil,
+        thumb: ImageDetail = .placeholder,
+        title: String,
+        description: String = "",
+        isWeb: Bool? = nil,
+        active: Bool? = true,
+        link: String? = nil
+    ) {
+        self.rawId = rawId
+        self.thumb = thumb
+        self.title = title
+        self.description = description
+        self.isWeb = isWeb
+        self.active = active
+        self.link = link
+    }
     
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -191,6 +209,34 @@ nonisolated struct ComicSummary: Decodable, Identifiable, Sendable {
         case title, author, thumb, totalViews, totalLikes, totalLikesSnake = "total_likes"
         case likesCount, likesCountSnake = "likes_count", likes
         case pagesCount, epsCount, finished, categories, tags
+    }
+
+    init(
+        id: String,
+        title: String,
+        author: String = "",
+        thumb: ImageDetail = .placeholder,
+        totalViews: Int = 0,
+        totalLikes: Int? = nil,
+        likesCount: Int = 0,
+        pagesCount: Int = 0,
+        epsCount: Int = 0,
+        finished: Bool = false,
+        categories: [String] = [],
+        tags: [String] = []
+    ) {
+        self.id = id
+        self.title = title
+        self.author = author
+        self.thumb = thumb
+        self.totalViews = totalViews
+        self.totalLikes = totalLikes
+        self.likesCount = likesCount
+        self.pagesCount = pagesCount
+        self.epsCount = epsCount
+        self.finished = finished
+        self.categories = categories
+        self.tags = tags
     }
 
     init(from decoder: Decoder) throws {
@@ -336,6 +382,58 @@ nonisolated struct ComicDetail: Decodable, Identifiable, Sendable {
     let commentsCount: Int
     let isFavourite: Bool
     let isLiked: Bool
+
+    init(
+        id: String,
+        creator: Creator = .placeholder,
+        title: String,
+        description: String = "",
+        thumb: ImageDetail = .placeholder,
+        author: String? = nil,
+        categories: [String] = [],
+        chineseTeam: String = "",
+        tags: [String] = [],
+        pagesCount: Int = 0,
+        epsCount: Int = 0,
+        finished: Bool = false,
+        updatedAt: String = "",
+        createdAt: String = "",
+        allowDownload: Bool = true,
+        allowComment: Bool = true,
+        totalLikes: Int = 0,
+        totalViews: Int = 0,
+        totalComments: Int? = nil,
+        viewsCount: Int = 0,
+        likesCount: Int = 0,
+        commentsCount: Int = 0,
+        isFavourite: Bool = false,
+        isLiked: Bool = false
+    ) {
+        self.id = id
+        self.creator = creator
+        self.title = title
+        self.description = description
+        self.thumb = thumb
+        self.author = author
+        self.categories = categories
+        self.chineseTeam = chineseTeam
+        self.tags = tags
+        self.pagesCount = pagesCount
+        self.epsCount = epsCount
+        self.finished = finished
+        self.updatedAt = updatedAt
+        self.createdAt = createdAt
+        self.allowDownload = allowDownload
+        self.allowComment = allowComment
+        self.totalLikes = totalLikes
+        self.totalViews = totalViews
+        self.totalComments = totalComments
+        self.viewsCount = viewsCount
+        self.likesCount = likesCount
+        self.commentsCount = commentsCount
+        self.isFavourite = isFavourite
+        self.isLiked = isLiked
+    }
     
     enum CodingKeys: String, CodingKey {
         case id = "_id"
@@ -704,6 +802,10 @@ nonisolated struct SearchResponse: Decodable, Sendable {
 /// User response with convenience accessors for profile screens.
 nonisolated struct UserProfileResponse: Decodable, Sendable {
     let user: UserProfile
+
+    init(user: UserProfile) {
+        self.user = user
+    }
     
     var name: String { user.name }
     var email: String { user.email }
@@ -743,6 +845,42 @@ nonisolated struct UserProfile: Decodable, Sendable {
         case birthday, email, gender, name, slogan, title, verified, exp, level, characters, avatar, character, comicsUploaded
         case createdAt = "created_at"
         case isPunched
+    }
+
+    init(
+        id: String,
+        birthday: String = "",
+        email: String = "",
+        gender: String = "m",
+        name: String,
+        slogan: String = "",
+        title: String = "",
+        verified: Bool = false,
+        exp: Int = 0,
+        level: Int = 1,
+        characters: [String] = [],
+        createdAt: String = "",
+        avatar: ImageDetail? = nil,
+        isPunched: Bool = false,
+        character: String = "",
+        comicsUploaded: Int = 0
+    ) {
+        self.id = id
+        self.birthday = birthday
+        self.email = email
+        self.gender = gender
+        self.name = name
+        self.slogan = slogan
+        self.title = title
+        self.verified = verified
+        self.exp = exp
+        self.level = level
+        self.characters = characters
+        self.createdAt = createdAt
+        self.avatar = avatar
+        self.isPunched = isPunched
+        self.character = character
+        self.comicsUploaded = comicsUploaded
     }
     
     init(from decoder: Decoder) throws {

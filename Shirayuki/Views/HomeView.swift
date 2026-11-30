@@ -1,42 +1,129 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
-/// Presents discovery feeds, rankings, and category entry points.
+/// Home container: "推荐" uses the immersive vertical feed, every other mode
+/// keeps the original grid design. It also owns shared routing, Agent page
+/// content, and the direct-to-reader launch animation.
 struct HomeView: View {
     @StateObject private var viewModel = HomeViewModel()
+    @ObservedObject private var appState = AppState.shared
     @ObservedObject private var localization = AppLocalization.shared
-    @ObservedObject private var rankDisplay = AppRankDisplayStore.shared
+    @ObservedObject private var preferences = FeedPreferenceStore.shared
     @EnvironmentObject private var navigation: AppNavigationCoordinator
     @EnvironmentObject private var blockedWords: UserDefaultsBlockedWordRepository
     @EnvironmentObject private var agentPageContent: AgentPageContentStore
+    @Environment(\.glassTabBarReservedHeight) private var tabBarReserved
+
     @State private var pageContentOwnerID = UUID()
     @State private var selectedComicId: String?
+    @State private var showsSearch = false
+    @State private var showsMemory = false
+    @State private var isCategoriesActive = false
+    @State private var readerLaunch: ReaderLaunchState?
+    @State private var readerSession: FeedReaderSession?
+    @State private var readerTask: Task<Void, Never>?
+    @State private var toastMessage: String?
+
+    private var visibleComics: [ComicSummary] {
+        viewModel.visibleComics(for: blockedWords.currentSnapshot)
+    }
+
+    private var isReaderActive: Bool {
+        readerLaunch != nil || readerSession != nil
+    }
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    modeFilterSection
-                    comicsSection
+            Group {
+                if isCategoriesActive {
+                    HomeCategoriesView(
+                        homeViewModel: viewModel,
+                        onSearch: { showsSearch = true },
+                        onShowMemory: { showsMemory = true },
+                        onModeSelected: { _ in isCategoriesActive = false },
+                        onStepMode: stepHomeMode
+                    )
+                } else if viewModel.selectedMode == .recommended {
+                    HomeRecommendedFeedView(
+                        viewModel: viewModel,
+                        onOpenReader: beginReader,
+                        onOpenDetail: openDetail,
+                        onSearch: { showsSearch = true },
+                        onShowCategories: { isCategoriesActive = true },
+                        onShowMemory: { showsMemory = true },
+                        isCategoriesActive: false,
+                        onModeSelected: { _ in isCategoriesActive = false },
+                        onStepMode: stepHomeMode
+                    )
+                } else {
+                    HomeLegacyGridView(
+                        viewModel: viewModel,
+                        onOpenDetail: openDetail,
+                        onSearch: { showsSearch = true },
+                        onShowCategories: { isCategoriesActive = true },
+                        onShowMemory: { showsMemory = true },
+                        isCategoriesActive: false,
+                        onModeSelected: { _ in isCategoriesActive = false },
+                        onStepMode: stepHomeMode
+                    )
                 }
-                .padding(.vertical, 16)
-                .padding(.bottom, 120)
             }
-            .navigationTitle(localization.text("home.title"))
             #if os(iOS)
-            .navigationBarTitleDisplayMode(.large)
+            .toolbar(.hidden, for: .navigationBar)
+            .toolbar(isReaderActive ? .hidden : .visible, for: .tabBar)
             #endif
-            .refreshable {
-                await viewModel.refresh()
-            }
             .navigationDestination(item: $selectedComicId) { comicId in
                 ComicDetailView(comicId: comicId)
             }
-            .task {
-                guard viewModel.comics.isEmpty else { return }
-                await viewModel.loadHome()
+        }
+        .overlay {
+            readerLayer
+        }
+        .sheet(isPresented: $showsSearch) {
+            SearchView(showsCloseButton: true)
+                .agentSurfaceHost(
+                    context: .nonSettingsSheet(
+                        parent: .tab(AppTab.home.rawValue),
+                        kind: "search"
+                    )
+                )
+        }
+        .sheet(isPresented: $showsMemory) {
+            NavigationStack {
+                MemorySettingsView()
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button(localization.text("common.close")) {
+                                showsMemory = false
+                            }
+                        }
+                    }
+            }
+            .agentSurfaceHost(
+                context: .nonSettingsSheet(
+                    parent: .tab(AppTab.home.rawValue),
+                    kind: "memory"
+                )
+            )
+        }
+        .glassToast(
+            message: toastMessage,
+            systemImage: "exclamationmark.triangle.fill",
+            bottomPadding: tabBarReserved + 96
+        )
+        .agentPageContext(.tab(AppTab.home.rawValue))
+        .task {
+            guard viewModel.comics.isEmpty else { return }
+            await viewModel.loadHome()
+        }
+        .onChange(of: appState.accountScope) { _, newScope in
+            guard newScope != nil else { return }
+            Task {
+                await viewModel.reloadForActiveScopeIfNeeded(ensureLoadedIfMounted: true)
             }
         }
-        .agentPageContext(.tab(AppTab.home.rawValue))
         .onAppear {
             routePendingReader()
             consumeAgentComicRoute()
@@ -49,7 +136,7 @@ struct HomeView: View {
             routePendingReader()
         }
         .onChange(of: navigation.currentContext) { _, context in
-            if context == .tab(AppTab.home.rawValue) {
+            if context.isHomeTabSurface {
                 routePendingReader()
                 consumeAgentComicRoute()
             }
@@ -58,24 +145,167 @@ struct HomeView: View {
             viewModel.recordBlockedRevision(revision)
             publishAgentPageContent()
         }
-        .onChange(of: viewModel.comics.map(\.id)) { _, _ in
+        .onChange(of: visibleComics.map(\.id)) { _, _ in
             publishAgentPageContent()
         }
         .onChange(of: viewModel.selectedMode) { _, _ in
+            isCategoriesActive = false
             publishAgentPageContent()
         }
         .onDisappear {
+            readerTask?.cancel()
             agentPageContent.clear(ownerID: pageContentOwnerID)
         }
     }
 
+    // MARK: - Reader layer
+
+    @ViewBuilder
+    private var readerLayer: some View {
+        if isReaderActive {
+            ZStack {
+                Color.black
+                    .ignoresSafeArea()
+
+                if let session = readerSession {
+                    ReaderView(
+                        viewModel: session.viewModel,
+                        onClose: closeReader
+                    )
+                    .id(session.id)
+                    .transition(.opacity)
+                    .zIndex(1)
+                }
+
+                if let launch = readerLaunch {
+                    ReaderLaunchOverlay(
+                        comic: launch.comic,
+                        onCancel: { cancelReaderLaunch(showError: false) }
+                    )
+                    .transition(.opacity)
+                    .zIndex(2)
+                }
+            }
+            .agentPageContext(
+                .nonSettingsSheet(parent: .tab(AppTab.home.rawValue), kind: "readerLaunch")
+            )
+            .zIndex(50)
+        }
+    }
+
+    private func beginReader(_ comic: ComicSummary) {
+        guard readerLaunch == nil, readerSession == nil else { return }
+        preferences.record(.open, comic: comic)
+        #if os(iOS)
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        #endif
+
+        let launch = ReaderLaunchState(comic: comic)
+        withAnimation(.spring(response: 0.52, dampingFraction: 0.88)) {
+            readerLaunch = launch
+        }
+
+        readerTask?.cancel()
+        readerTask = Task { @MainActor in
+            let startedAt = Date()
+            let detailViewModel = ComicDetailViewModel(comicId: comic.id)
+            await detailViewModel.loadDetail()
+            guard !Task.isCancelled, readerLaunch?.id == launch.id else { return }
+            guard let detail = detailViewModel.comic else {
+                cancelReaderLaunch(showError: true)
+                return
+            }
+
+            let chapters = detailViewModel.chapters
+            let progress = ReaderProgressStore.shared.progress(for: comic.id)
+            let chapterIndex = progress.flatMap { saved in
+                chapters.firstIndex(where: { $0.id == saved.chapterId })
+            } ?? 0
+            let chapter = chapters.indices.contains(chapterIndex) ? chapters[chapterIndex] : nil
+            let readerViewModel = ReaderViewModel(
+                comic: detail,
+                initialChapters: chapters,
+                initialChapterIndex: chapterIndex,
+                initialChapterId: progress?.chapterId ?? chapter?.id,
+                initialChapterOrder: chapter?.order,
+                initialPageIndex: progress?.pageIndex ?? 0
+            )
+
+            let elapsed = Date().timeIntervalSince(startedAt)
+            if elapsed < 0.60 {
+                try? await Task.sleep(nanoseconds: UInt64((0.60 - elapsed) * 1_000_000_000))
+            }
+            guard !Task.isCancelled, readerLaunch?.id == launch.id else { return }
+
+            readerSession = FeedReaderSession(viewModel: readerViewModel)
+            readerTask = nil
+            withAnimation(.easeOut(duration: 0.26)) {
+                readerLaunch = nil
+            }
+        }
+    }
+
+    private func cancelReaderLaunch(showError: Bool) {
+        readerTask?.cancel()
+        withAnimation(.easeInOut(duration: 0.24)) {
+            readerLaunch = nil
+        }
+        if showError {
+            showReaderError()
+        }
+    }
+
+    private func closeReader() {
+        readerTask?.cancel()
+        readerTask = nil
+        withAnimation(.easeInOut(duration: 0.25)) {
+            readerSession = nil
+        }
+    }
+
+    private func showReaderError() {
+        toastMessage = localization.text("feed.readerFailed")
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            if toastMessage == localization.text("feed.readerFailed") {
+                toastMessage = nil
+            }
+        }
+    }
+
+    // MARK: - Routing & Agent content
+
+    private func stepHomeMode(_ direction: Int) {
+        let modes = HomeDisplayMode.allCases
+        if isCategoriesActive {
+            isCategoriesActive = false
+            let target: HomeDisplayMode = direction < 0 ? .recommended : .latest
+            #if os(iOS)
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            #endif
+            Task { await viewModel.selectMode(target) }
+            return
+        }
+        guard let index = modes.firstIndex(of: viewModel.selectedMode) else { return }
+        let nextIndex = min(max(index + direction, 0), modes.count - 1)
+        guard nextIndex != index else { return }
+        #if os(iOS)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        #endif
+        Task { await viewModel.selectMode(modes[nextIndex]) }
+    }
+
+    private func openDetail(_ comic: ComicSummary) {
+        preferences.record(.open, comic: comic)
+        selectedComicId = comic.id
+    }
+
     private func publishAgentPageContent() {
-        let visible = viewModel.visibleComics(for: blockedWords.currentSnapshot)
         agentPageContent.publish(
             PicaAgentAdapters.pageContent(
                 source: "home.\(viewModel.selectedMode.rawValue)",
                 title: viewModel.navigationTitle,
-                comics: visible,
+                comics: visibleComics,
                 itemLimit: AgentPageContentSnapshot.maximumComicItems
             ),
             ownerID: pageContentOwnerID
@@ -83,162 +313,112 @@ struct HomeView: View {
     }
 
     private func routePendingReader() {
+        guard navigation.currentContext.isHomeTabSurface else { return }
         guard let request = navigation.pendingReaderRequest else { return }
         selectedComicId = request.comicID
     }
 
     private func consumeAgentComicRoute() {
-        guard navigation.currentContext == .tab(AppTab.home.rawValue),
+        guard navigation.currentContext.isHomeTabSurface,
               let comicID = navigation.consumePendingComic() else { return }
+        if let comic = viewModel.comics.first(where: { $0.id == comicID }) {
+            preferences.record(.open, comic: comic)
+        }
         selectedComicId = comicID
-    }
-
-    private var modeFilterSection: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 10) {
-                ForEach(HomeDisplayMode.allCases) { mode in
-                    CategoryChip(
-                        title: mode.displayName,
-                        systemImage: mode.systemImage,
-                        isSelected: viewModel.selectedMode == mode
-                    ) {
-                        Task {
-                            await viewModel.selectMode(mode)
-                        }
-                    }
-                }
-            }
-            .padding(.horizontal, 16)
-        }
-    }
-
-    private var comicsSection: some View {
-        let snapshot = blockedWords.currentSnapshot
-        let visibleComics = viewModel.visibleComics(for: snapshot)
-        return VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text(viewModel.navigationTitle)
-                    .font(.system(size: 28, weight: .bold))
-                Spacer()
-                if viewModel.isLoading, !visibleComics.isEmpty {
-                    ProgressView()
-                }
-            }
-            .padding(.horizontal, 16)
-
-            if let errorMessage = viewModel.errorMessage, visibleComics.isEmpty, !viewModel.isLoading {
-                contentErrorState(message: errorMessage)
-            } else if viewModel.comics.isEmpty, viewModel.isLoading {
-                ComicSelectionGridSkeleton()
-                    .padding(.horizontal, 16)
-            } else if visibleComics.isEmpty {
-                emptyState(hiddenByFilter: viewModel.resultsHiddenAtTerminal(for: snapshot))
-            } else {
-                ComicSelectionGrid(visibleComics, id: \.id) { comic in
-                    Group {
-                        if viewModel.selectedMode == .latest {
-                            ComicCard(comic: comic)
-                        } else {
-                            RankComicCard(
-                                comic: comic,
-                                metadataDisplay: rankDisplay.display,
-                                maxTagCount: rankDisplay.maxTagCount
-                            )
-                        }
-                    }
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        selectedComicId = comic.id
-                    }
-                    .onAppear {
-                        guard comic.id == visibleComics.last?.id else { return }
-                        Task { await viewModel.loadNextPage() }
-                    }
-                }
-                .padding(.horizontal, 16)
-            }
-
-            if viewModel.shouldLoadFilteredPage(for: snapshot) {
-                ProgressView()
-                    .frame(maxWidth: .infinity)
-                    .onAppear { Task { await viewModel.loadNextPage() } }
-            }
-        }
-    }
-
-    private func emptyState(hiddenByFilter: Bool) -> some View {
-        VStack(spacing: 10) {
-            Image(systemName: "book.closed")
-                .font(.system(size: 44, weight: .regular))
-                .foregroundStyle(.secondary.opacity(0.45))
-            Text(localization.text(hiddenByFilter ? "contentFilter.resultsHidden" : "home.empty.title"))
-                .font(.system(size: 18, weight: .semibold))
-            if !hiddenByFilter {
-                Text(localization.text("home.empty.subtitle"))
-                    .font(.system(size: 14))
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .frame(maxWidth: .infinity, minHeight: 220)
-        .padding(.horizontal, 16)
-    }
-
-    private func contentErrorState(message: String) -> some View {
-        VStack(spacing: 12) {
-            Image(systemName: "exclamationmark.triangle")
-                .font(.system(size: 36, weight: .medium))
-                .foregroundStyle(.orange)
-            Text(message)
-                .font(.system(size: 14))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-            Button(localization.text("common.reload")) {
-                Task {
-                    await viewModel.loadComics(reset: true)
-                }
-            }
-            .buttonStyle(.borderedProminent)
-        }
-        .frame(maxWidth: .infinity, minHeight: 220)
-        .padding(.horizontal, 16)
     }
 }
 
-/// Selectable category filter used by the home screen.
-struct CategoryChip: View {
-    let title: String
-    let systemImage: String
-    let isSelected: Bool
-    let action: () -> Void
+// MARK: - Reader launch
+
+private struct ReaderLaunchState: Identifiable {
+    let id = UUID()
+    let comic: ComicSummary
+}
+
+private struct FeedReaderSession: Identifiable {
+    let id = UUID()
+    let viewModel: ReaderViewModel
+}
+
+/// Cinematic push-in used when a recommended comic opens the reader directly.
+private struct ReaderLaunchOverlay: View {
+    let comic: ComicSummary
+    let onCancel: () -> Void
+
+    @ObservedObject private var localization = AppLocalization.shared
+    @State private var expanded = false
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                Image(systemName: systemImage)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(isSelected ? Color.accentColor : .secondary)
-                    .frame(width: 28, height: 28)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(Color.secondary.opacity(0.12))
-                    )
+        ZStack {
+            Color.black
+                .opacity(expanded ? 0.45 : 0.05)
+                .ignoresSafeArea()
 
-                Text(title)
-                    .font(.system(size: 14, weight: .semibold))
-                    .lineLimit(1)
+            FeedArtworkView(comic: comic)
+                .scaleEffect(expanded ? 1.08 : 1.0)
+                .opacity(expanded ? 1 : 0.55)
+                .ignoresSafeArea()
+
+            LinearGradient(
+                colors: [
+                    Color.black.opacity(0.45),
+                    Color.black.opacity(0.05),
+                    Color.black.opacity(0.55)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .ignoresSafeArea()
+            .opacity(expanded ? 1 : 0)
+
+            VStack(spacing: 12) {
+                Text(comic.title)
+                    .font(.system(size: 20, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 42)
+                ProgressView()
+                    .controlSize(.large)
+                    .tint(.white)
+                Text(localization.text("feed.readerLoading"))
+                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.88))
             }
-            .foregroundStyle(isSelected ? Color.accentColor : .primary)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(isSelected ? Color.accentColor.opacity(0.14) : Color.secondary.opacity(0.08))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(isSelected ? Color.accentColor.opacity(0.28) : Color.white.opacity(0.06), lineWidth: 1)
-            )
+            .opacity(expanded ? 1 : 0)
+
+            VStack {
+                HStack {
+                    Spacer()
+                    Button(action: onCancel) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(
+                                width: AppIconTokens.compactActionButtonSize,
+                                height: AppIconTokens.compactActionButtonSize
+                            )
+                            .almaGlassEffect(
+                                in: Circle(),
+                                variant: .clear,
+                                interactive: true,
+                                fallbackFill: AnyShapeStyle(Color.clear),
+                                fallbackTint: .clear,
+                                fallbackStroke: Color.white.opacity(0.26)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(localization.text("common.close"))
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 8)
         }
-        .buttonStyle(.plain)
+        .onAppear {
+            withAnimation(.spring(response: 0.55, dampingFraction: 0.86)) {
+                expanded = true
+            }
+        }
     }
 }

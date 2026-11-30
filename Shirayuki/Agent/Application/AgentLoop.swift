@@ -40,6 +40,7 @@ actor AgentLoop {
     private let executor: any AgentLoopCommandExecutor
     private let sessions: any AgentSessionRepository
     private let onSessionUpdate: @Sendable (AgentSession) async -> Void
+    private let onTransientImage: @Sendable (String, Data) async -> Void
     private let maximumToolCalls: Int
 
     init(
@@ -48,7 +49,8 @@ actor AgentLoop {
         executor: any AgentLoopCommandExecutor,
         sessions: any AgentSessionRepository,
         maximumToolCalls: Int = 10,
-        onSessionUpdate: @escaping @Sendable (AgentSession) async -> Void = { _ in }
+        onSessionUpdate: @escaping @Sendable (AgentSession) async -> Void = { _ in },
+        onTransientImage: @escaping @Sendable (String, Data) async -> Void = { _, _ in }
     ) {
         self.transport = transport
         self.parser = parser
@@ -56,6 +58,7 @@ actor AgentLoop {
         self.sessions = sessions
         self.maximumToolCalls = min(max(maximumToolCalls, 1), 20)
         self.onSessionUpdate = onSessionUpdate
+        self.onTransientImage = onTransientImage
     }
 
     func compactIfNeeded(
@@ -121,10 +124,14 @@ actor AgentLoop {
         guard AgentSessionLimits.validateUserText(userText) else {
             return .failed(original, code: "input_too_large")
         }
+        let now = Date()
         let turnID = UUID().uuidString
         var session = original
         session.messages.append(.user(turnID: turnID, text: userText, closesTurn: false))
-        session.updatedAt = Date()
+        var timestamps = session.turnTimestamps ?? [:]
+        timestamps[turnID] = now
+        session.turnTimestamps = timestamps
+        session.updatedAt = now
         try await persist(session)
         return try await requestModel(
             session: session,
@@ -156,6 +163,12 @@ actor AgentLoop {
             )
             switch execution {
             case let .observation(content, transientImage):
+                if let transientImage {
+                    await onTransientImage(
+                        suspension.assistantEnvelope.toolCalls[suspension.callIndex].id,
+                        transientImage
+                    )
+                }
                 appendObservation(
                     AgentSessionLimits.boundedObservation(content),
                     callID: suspension.assistantEnvelope.toolCalls[suspension.callIndex].id,
@@ -400,7 +413,10 @@ actor AgentLoop {
                         closesTurn: false,
                         to: &session
                     )
-                    if let image { transientImage = (call.id, image) }
+                    if let image {
+                        await onTransientImage(call.id, image)
+                        transientImage = (call.id, image)
+                    }
                 }
             }
             session.updatedAt = Date()

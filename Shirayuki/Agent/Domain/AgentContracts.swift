@@ -300,11 +300,11 @@ nonisolated struct AgentOfflineLibrarySnapshot: Equatable, Sendable {
     }
 }
 nonisolated protocol AgentUserProvider: Sendable {
-    func currentUser() async throws -> AgentUserSnapshot
+    func currentUser(generation: UInt64) async throws -> AgentUserSnapshot
 }
 
 nonisolated protocol AgentLibraryProvider: Sendable {
-    func favoritePage(page: Int, sort: ComicSortType) async throws -> [AgentFavoriteItem]
+    func favoritePage(page: Int, sort: ComicSortType, generation: UInt64) async throws -> [AgentFavoriteItem]
     func offlineLibrary() async -> AgentOfflineLibrarySnapshot
 }
 

@@ -68,6 +68,8 @@ struct ComicDetailView: View {
         .navigationTitle(viewModel.comic?.title ?? localization.text("detail.title"))
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
+        .toolbar(.hidden, for: .tabBar)
         #endif
         .navigationDestination(item: $routedComicId) { nextComicId in
             ComicDetailView(comicId: nextComicId)
@@ -115,6 +117,14 @@ struct ComicDetailView: View {
         }
         .task(id: comicId) {
             await viewModel.loadDetail()
+            if let comic = viewModel.comic {
+                FeedPreferenceStore.shared.recordTagSignal(
+                    .open,
+                    tags: comic.tags + comic.categories,
+                    weight: 0.6,
+                    count: false
+                )
+            }
             consumeAgentReaderRoute()
             publishAgentPageContent()
         }
@@ -260,6 +270,8 @@ struct ComicDetailView: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 16)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("comicDetailHeader")
     }
     
     private func quickStatsSection(comic: ComicDetail) -> some View {
@@ -532,7 +544,7 @@ struct ComicDetailView: View {
                             ? localization.text("detail.action.continueReading")
                             : localization.text("detail.action.startReading"),
                         isFilled: true,
-                        tint: Color.accentColor
+                        tint: Color.almaMint
                     )
                 }
                 .buttonStyle(.plain)
