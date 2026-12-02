@@ -98,7 +98,11 @@ struct CategoryGridItem: View {
                 .aspectRatio(1, contentMode: .fit)
                 .overlay {
                     ZStack(alignment: .bottomLeading) {
-                        ComicCoverImage(url: category.thumb.url, contentMode: .fill)
+                        ComicCoverImage(
+                            url: category.thumb.url,
+                            contentMode: .fill,
+                            maximumPixelDimension: 480
+                        )
 
                         LinearGradient(
                             colors: [.clear, .black.opacity(0.55)],
