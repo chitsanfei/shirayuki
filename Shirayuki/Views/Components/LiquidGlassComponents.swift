@@ -89,6 +89,7 @@ struct ComicAsyncImage: View {
     let qualityOverride: AppImageQuality?
     let contentMode: ContentMode?
     @State private var image: CGImage?
+    @State private var loadedRequestID: String?
     @State private var isLoading = false
     @State private var didFail = false
 
@@ -122,6 +123,33 @@ struct ComicAsyncImage: View {
         self.maximumPixelDimension = maximumPixelDimension
         self.qualityOverride = qualityOverride
         self.contentMode = contentMode
+
+        let quality = qualityOverride ?? AppImageQuality.stored
+        let initialSourceKey = "\(url ?? "empty")|\(quality.rawValue)|\(offlineComicID ?? "")|\(offlineChapterID ?? "")|\(expectedOfflineImageCount ?? 0)|\(forceOffline)"
+        let initialRequestID = "\(initialSourceKey)|pixels:\(maximumPixelDimension)"
+        let cached: CGImage?
+        if let url, !url.isEmpty {
+            if offlineComicID != nil, offlineChapterID != nil {
+                cached = ImageLoader.shared.cachedDecodedImage(
+                    sourceKey: initialSourceKey,
+                    maximumPixelDimension: maximumPixelDimension
+                ) ?? (forceOffline ? nil : ImageLoader.shared.cachedDecodedImage(
+                    for: url,
+                    quality: quality,
+                    maximumPixelDimension: maximumPixelDimension
+                ))
+            } else {
+                cached = ImageLoader.shared.cachedDecodedImage(
+                    for: url,
+                    quality: quality,
+                    maximumPixelDimension: maximumPixelDimension
+                )
+            }
+        } else {
+            cached = nil
+        }
+        _image = State(initialValue: cached)
+        _loadedRequestID = State(initialValue: cached != nil ? initialRequestID : nil)
     }
     
     var body: some View {
@@ -146,17 +174,38 @@ struct ComicAsyncImage: View {
             }
         }
         .task(id: requestID) {
-            image = nil
-            didFail = false
+            if loadedRequestID == requestID, image != nil {
+                isLoading = false
+                didFail = false
+                return
+            }
             guard let url, !url.isEmpty else {
+                image = nil
+                loadedRequestID = nil
+                didFail = false
                 isLoading = false
                 return
             }
-            isLoading = true
             let quality = effectiveQuality
+            let useOfflineCache = (forceOffline || !AppReaderSettingsStore.shared.ignoresOfflineContent)
+                && offlineComicID != nil
+                && offlineChapterID != nil
+            if let fastHit = useOfflineCache
+                ? ImageLoader.shared.cachedDecodedImage(sourceKey: sourceKey, maximumPixelDimension: maximumPixelDimension)
+                : ImageLoader.shared.cachedDecodedImage(for: url, quality: quality, maximumPixelDimension: maximumPixelDimension) {
+                image = fastHit
+                loadedRequestID = requestID
+                didFail = false
+                isLoading = false
+                return
+            }
+            image = nil
+            loadedRequestID = nil
+            didFail = false
+            isLoading = true
             do {
                 let decodedImage: CGImage?
-                if (forceOffline || !AppReaderSettingsStore.shared.ignoresOfflineContent),
+                if useOfflineCache,
                    let comicID = offlineComicID,
                    let chapterID = offlineChapterID,
                    let localData = await OfflineComicStore.shared.imageData(
@@ -180,10 +229,12 @@ struct ComicAsyncImage: View {
                 }
                 guard !Task.isCancelled else { return }
                 image = decodedImage
+                loadedRequestID = decodedImage != nil ? requestID : nil
                 didFail = decodedImage == nil
             } catch {
                 guard !Task.isCancelled else { return }
                 image = nil
+                loadedRequestID = nil
                 didFail = true
             }
             isLoading = false
