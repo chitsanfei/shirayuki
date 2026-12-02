@@ -18,27 +18,34 @@ final class HomeViewModel: ObservableViewModel {
     @Published private(set) var lastLoadedPageIDs: [String] = []
     @Published private(set) var lastEvaluatedBlockedRevision: UInt64 = 0
 
-    private var seenComicIDs: Set<String> = []
+    private struct ModeFeedState {
+        var comics: [ComicSummary] = []
+        var isLoading = false
+        var errorMessage: String?
+        var currentPage = 1
+        var totalPages = 1
+        var lastLoadedPageIDs: [String] = []
+        var seenComicIDs: Set<String> = []
+        var hasCompletedLoadInCurrentCycle = false
+        var lastBatchMadeProgress = false
+        var recommendedTagPages: [String: Int] = [:]
+        var exhaustedRecommendedTags: Set<String> = []
+        var triedRecommendedRanks: Set<ComicRankType> = []
+        var lastRecommendedTag: String?
+    }
+
+    private var modeStates: [HomeDisplayMode: ModeFeedState] = [:]
     private var seededSessionGeneration: UInt64?
     private var inFlightSeedGeneration: UInt64?
     private var observedSessionGeneration: UInt64
     private var loadToken = UUID()
     private var activeLoadTask: Task<Void, Never>?
     private var activeLoadTaskToken: UUID?
-    private var lastRecommendedTag: String?
     private let maximumRecommendedBatches = 24
     private static let recommendedRankPool: [ComicRankType] = [.daily, .weekly, .monthly]
-    /// Server page cursor per recommendation tag. Without this, a user with a
-    /// single eligible tag re-requests page 1 on every batch and the ID filter
-    /// then drops everything, so nothing new ever loads.
-    private var recommendedTagPages: [String: Int] = [:]
-    private var exhaustedRecommendedTags: Set<String> = []
-    private var triedRecommendedRanks: Set<ComicRankType> = []
     private var hasStartedAnyLoad = false
     private var pendingSessionReload = false
     private var lastLoadedScope: AppState.AccountScope?
-    private var hasCompletedLoadInCurrentCycle = false
-    private var lastBatchMadeProgress = false
     /// How many server pages of one tag a single batch may walk while looking
     /// for comics that are not on screen yet.
     private static let maximumRecommendedPageProbes = 3
@@ -102,13 +109,17 @@ final class HomeViewModel: ObservableViewModel {
         #if DEBUG
         if ScreenshotMockMode.isEnabled {
             let items = ScreenshotMockFixtures.comics(for: .recommended)
-            self.comics = items
-            self.currentPage = 1
-            self.totalPages = 1
-            self.lastLoadedPageIDs = items.map(\.id)
-            self.seenComicIDs = Set(items.map(\.id))
+            let initial = ModeFeedState(
+                comics: items,
+                currentPage: 1,
+                totalPages: 1,
+                lastLoadedPageIDs: items.map(\.id),
+                seenComicIDs: Set(items.map(\.id)),
+                hasCompletedLoadInCurrentCycle: true
+            )
+            self.modeStates[.recommended] = initial
+            self.projectModeState(initial)
             self.lastLoadedScope = appState.accountScope
-            self.hasCompletedLoadInCurrentCycle = true
         }
         #endif
     }
@@ -118,26 +129,51 @@ final class HomeViewModel: ObservableViewModel {
     // MainActor deinit runtime helper under XCTest's task-local scope.
     nonisolated deinit {}
 
+    private func modeState(for mode: HomeDisplayMode) -> ModeFeedState {
+        modeStates[mode] ?? ModeFeedState()
+    }
+
+    private func mutateModeState(for mode: HomeDisplayMode, _ mutate: (inout ModeFeedState) -> Void) {
+        var current = modeStates[mode] ?? ModeFeedState()
+        mutate(&current)
+        modeStates[mode] = current
+        if selectedMode == mode {
+            projectModeState(current)
+        }
+    }
+
+    private func projectModeState(_ state: ModeFeedState) {
+        let comicsChanged = comics.count != state.comics.count
+            || zip(comics, state.comics).contains(where: { $0.id != $1.id })
+        if comicsChanged {
+            comics = state.comics
+        }
+        if isLoading != state.isLoading {
+            isLoading = state.isLoading
+        }
+        if errorMessage != state.errorMessage {
+            errorMessage = state.errorMessage
+        }
+        if currentPage != state.currentPage {
+            currentPage = state.currentPage
+        }
+        if totalPages != state.totalPages {
+            totalPages = state.totalPages
+        }
+        if lastLoadedPageIDs != state.lastLoadedPageIDs {
+            lastLoadedPageIDs = state.lastLoadedPageIDs
+        }
+    }
+
     private func resetForSessionChange() {
         activeLoadTask?.cancel()
         activeLoadTask = nil
         activeLoadTaskToken = nil
         loadToken = UUID()
-        isLoading = false
-        errorMessage = nil
-        currentPage = 1
-        totalPages = 1
-        comics = []
-        lastLoadedPageIDs = []
-        seenComicIDs.removeAll()
-        recommendedTagPages.removeAll()
-        exhaustedRecommendedTags.removeAll()
-        triedRecommendedRanks.removeAll()
-        lastRecommendedTag = nil
+        modeStates.removeAll()
+        projectModeState(ModeFeedState())
         seededSessionGeneration = nil
         inFlightSeedGeneration = nil
-        hasCompletedLoadInCurrentCycle = false
-        lastBatchMadeProgress = false
         lastLoadedScope = nil
         pendingSessionReload = hasStartedAnyLoad
     }
@@ -161,11 +197,11 @@ final class HomeViewModel: ObservableViewModel {
 
     #if DEBUG
     func recommendedCursorForTesting(tag: String) -> Int? {
-        recommendedTagPages[FeedMemoryBias.normalize(tag)]
+        modeState(for: selectedMode).recommendedTagPages[FeedMemoryBias.normalize(tag)]
     }
 
     func isRecommendedTagExhaustedForTesting(tag: String) -> Bool {
-        exhaustedRecommendedTags.contains(FeedMemoryBias.normalize(tag))
+        modeState(for: selectedMode).exhaustedRecommendedTags.contains(FeedMemoryBias.normalize(tag))
     }
     #endif
 
@@ -228,43 +264,40 @@ final class HomeViewModel: ObservableViewModel {
         #if DEBUG
         if ScreenshotMockMode.isEnabled {
             let items = ScreenshotMockFixtures.comics(for: mode)
-            comics = items
-            currentPage = 1
-            totalPages = 1
-            lastLoadedPageIDs = items.map(\.id)
-            seenComicIDs = Set(items.map(\.id))
+            mutateModeState(for: mode) { state in
+                state.comics = items
+                state.currentPage = 1
+                state.totalPages = 1
+                state.lastLoadedPageIDs = items.map(\.id)
+                state.seenComicIDs = Set(items.map(\.id))
+                state.hasCompletedLoadInCurrentCycle = true
+                state.lastBatchMadeProgress = !items.isEmpty
+                state.errorMessage = nil
+                state.isLoading = false
+            }
             pendingSessionReload = false
             lastLoadedScope = appState.accountScope
-            hasCompletedLoadInCurrentCycle = true
-            lastBatchMadeProgress = !items.isEmpty
-            errorMessage = nil
-            isLoading = false
             return
         }
         #endif
 
         if reset {
-            currentPage = 1
-            totalPages = 1
-            comics = []
-            seenComicIDs = []
-            lastLoadedPageIDs = []
-            recommendedTagPages.removeAll()
-            exhaustedRecommendedTags.removeAll()
-            triedRecommendedRanks.removeAll()
-            lastRecommendedTag = nil
+            mutateModeState(for: mode) { state in
+                state = ModeFeedState()
+            }
             pendingSessionReload = false
             lastLoadedScope = appState.accountScope
-            hasCompletedLoadInCurrentCycle = false
-            lastBatchMadeProgress = false
         }
 
-        let basePage = max(currentPage, 1)
-        isLoading = true
-        errorMessage = nil
+        let initialState = modeState(for: mode)
+        let basePage = max(initialState.currentPage, 1)
+        mutateModeState(for: mode) { state in
+            state.isLoading = true
+            state.errorMessage = nil
+        }
         defer {
             if loadToken == token, appState.sessionGeneration == capturedSession {
-                isLoading = false
+                mutateModeState(for: mode) { $0.isLoading = false }
             }
             if activeLoadTaskToken == token {
                 activeLoadTask = nil
@@ -276,12 +309,14 @@ final class HomeViewModel: ObservableViewModel {
             await HomeUITestFixtures.ensureImagesSeeded()
             guard !Task.isCancelled, loadToken == token, appState.sessionGeneration == capturedSession else { return }
             let items = HomeUITestFixtures.comics
-            comics = items
-            currentPage = 1
-            totalPages = 1
-            lastLoadedPageIDs = items.map(\.id)
-            hasCompletedLoadInCurrentCycle = true
-            lastBatchMadeProgress = !items.isEmpty
+            mutateModeState(for: mode) { state in
+                state.comics = items
+                state.currentPage = 1
+                state.totalPages = 1
+                state.lastLoadedPageIDs = items.map(\.id)
+                state.hasCompletedLoadInCurrentCycle = true
+                state.lastBatchMadeProgress = !items.isEmpty
+            }
             return
         }
         #endif
@@ -290,11 +325,11 @@ final class HomeViewModel: ObservableViewModel {
         do {
             var incoming: [ComicSummary] = []
             var resolvedPage = basePage
-            var resolvedPages = totalPages
+            var resolvedPages = initialState.totalPages
             var stagedRecommendedBatch: RecommendedBatchResult?
             switch mode {
             case .recommended:
-                let batch = try await loadRecommendedBatch(reset: reset, basePage: basePage)
+                let batch = try await loadRecommendedBatch(reset: reset, basePage: basePage, state: initialState)
                 stagedRecommendedBatch = batch
                 incoming = batch.docs
                 resolvedPage = batch.page
@@ -302,7 +337,8 @@ final class HomeViewModel: ObservableViewModel {
             case .latest:
                 let pool = try await loadLatestPages(
                     startingAt: basePage,
-                    count: 1
+                    count: 1,
+                    initialTotalPages: initialState.totalPages
                 )
                 incoming = pool.docs
                 resolvedPage = pool.page
@@ -325,60 +361,64 @@ final class HomeViewModel: ObservableViewModel {
             }
 
             guard !Task.isCancelled, loadToken == token, appState.sessionGeneration == capturedSession else { return }
-            var batchProgressed = false
-            if let stagedRecommendedBatch {
-                for (key, nextPage) in stagedRecommendedBatch.tagPageUpdates {
-                    if recommendedTagPages[key] != nextPage {
+            mutateModeState(for: mode) { state in
+                var batchProgressed = false
+                if let stagedRecommendedBatch {
+                    for (key, nextPage) in stagedRecommendedBatch.tagPageUpdates {
+                        if state.recommendedTagPages[key] != nextPage {
+                            batchProgressed = true
+                        }
+                        state.recommendedTagPages[key] = nextPage
+                    }
+                    for key in stagedRecommendedBatch.newlyExhaustedTags {
+                        if !state.exhaustedRecommendedTags.contains(key) {
+                            batchProgressed = true
+                        }
+                        state.exhaustedRecommendedTags.insert(key)
+                        state.recommendedTagPages.removeValue(forKey: key)
+                    }
+                    if !stagedRecommendedBatch.newlyTriedRanks.subtracting(state.triedRecommendedRanks).isEmpty {
                         batchProgressed = true
                     }
-                    recommendedTagPages[key] = nextPage
-                }
-                for key in stagedRecommendedBatch.newlyExhaustedTags {
-                    if !exhaustedRecommendedTags.contains(key) {
-                        batchProgressed = true
+                    state.triedRecommendedRanks.formUnion(stagedRecommendedBatch.newlyTriedRanks)
+                    if let lastSelectedTag = stagedRecommendedBatch.lastSelectedTag {
+                        state.lastRecommendedTag = lastSelectedTag
                     }
-                    exhaustedRecommendedTags.insert(key)
-                    recommendedTagPages.removeValue(forKey: key)
-                }
-                if !stagedRecommendedBatch.newlyTriedRanks.subtracting(triedRecommendedRanks).isEmpty {
+                } else if mode == .latest, resolvedPage < resolvedPages {
                     batchProgressed = true
                 }
-                triedRecommendedRanks.formUnion(stagedRecommendedBatch.newlyTriedRanks)
-                if let lastSelectedTag = stagedRecommendedBatch.lastSelectedTag {
-                    lastRecommendedTag = lastSelectedTag
+                state.currentPage = resolvedPage
+                state.totalPages = resolvedPages
+                let fresh = incoming.filter { state.seenComicIDs.insert($0.id).inserted }
+                if !fresh.isEmpty {
+                    batchProgressed = true
                 }
-            } else if mode == .latest, resolvedPage < resolvedPages {
-                batchProgressed = true
+                if reset {
+                    state.comics = fresh
+                } else {
+                    state.comics.append(contentsOf: fresh)
+                }
+                state.lastLoadedPageIDs = fresh.map(\.id)
+                state.hasCompletedLoadInCurrentCycle = true
+                state.lastBatchMadeProgress = batchProgressed
             }
-            currentPage = resolvedPage
-            totalPages = resolvedPages
-            let fresh = incoming.filter { seenComicIDs.insert($0.id).inserted }
-            if !fresh.isEmpty {
-                batchProgressed = true
-            }
-            if reset {
-                comics = fresh
-            } else {
-                comics.append(contentsOf: fresh)
-            }
-            lastLoadedPageIDs = fresh.map(\.id)
-            hasCompletedLoadInCurrentCycle = true
-            lastBatchMadeProgress = batchProgressed
         } catch is CancellationError {
             return
         } catch {
             guard !Task.isCancelled, loadToken == token, appState.sessionGeneration == capturedSession else { return }
-            handleError(error)
+            mutateModeState(for: mode) { state in
+                state.errorMessage = error.localizedDescription
+            }
         }
     }
 
     /// Loads consecutive latest pages. The recommended feed uses a small pool
     /// so the random lead has a latest stream behind it.
-    private func loadLatestPages(startingAt startPage: Int, count: Int) async throws
+    private func loadLatestPages(startingAt startPage: Int, count: Int, initialTotalPages: Int) async throws
         -> (docs: [ComicSummary], page: Int, pages: Int) {
         var collected: [ComicSummary] = []
         var lastPage = startPage
-        var lastTotalPages = totalPages
+        var lastTotalPages = initialTotalPages
         var didLoadAnyPage = false
 
         for offset in 0..<max(count, 1) {
@@ -411,21 +451,21 @@ final class HomeViewModel: ObservableViewModel {
     /// results are shuffled, so neither the first card nor the rest follows
     /// upload time. Cursor changes are staged until `loadComics` confirms this
     /// request still owns `loadToken` and the originating session.
-    private func loadRecommendedBatch(reset: Bool, basePage: Int) async throws -> RecommendedBatchResult {
+    private func loadRecommendedBatch(reset: Bool, basePage: Int, state: ModeFeedState) async throws -> RecommendedBatchResult {
         let candidates = recommendationTags()
         let selectedTags = Self.selectRecommendedBatchTags(
             candidates: candidates,
-            exhaustedKeys: exhaustedRecommendedTags,
-            lastTag: lastRecommendedTag,
+            exhaustedKeys: state.exhaustedRecommendedTags,
+            lastTag: state.lastRecommendedTag,
             maxCount: reset ? 3 : 1
         )
 
-        var knownIDs = seenComicIDs
+        var knownIDs = state.seenComicIDs
         var collected: [ComicSummary] = []
         var tagPageUpdates: [String: Int] = [:]
         var newlyExhaustedTags: Set<String> = []
         var newlyTriedRanks: Set<ComicRankType> = []
-        let snapshotTagPages = recommendedTagPages
+        let snapshotTagPages = state.recommendedTagPages
         var didAnySourceSucceed = false
         var lastRequestError: Error?
 
@@ -479,7 +519,7 @@ final class HomeViewModel: ObservableViewModel {
             }
         }
 
-        let effectiveExhausted = exhaustedRecommendedTags.union(newlyExhaustedTags)
+        let effectiveExhausted = state.exhaustedRecommendedTags.union(newlyExhaustedTags)
         let hasUnprobedEligibleTags = !Self.selectRecommendedBatchTags(
             candidates: candidates,
             exhaustedKeys: effectiveExhausted,
@@ -489,7 +529,7 @@ final class HomeViewModel: ObservableViewModel {
 
         if collected.isEmpty {
             let untriedCharts = Self.recommendedRankPool
-                .filter { !triedRecommendedRanks.contains($0) && !newlyTriedRanks.contains($0) }
+                .filter { !state.triedRecommendedRanks.contains($0) && !newlyTriedRanks.contains($0) }
                 .shuffled()
             var rankDocs: [ComicSummary] = []
             for chartType in untriedCharts {
@@ -511,7 +551,7 @@ final class HomeViewModel: ObservableViewModel {
             if !didAnySourceSucceed, let lastRequestError {
                 throw lastRequestError
             }
-            let effectiveTriedRanks = triedRecommendedRanks.union(newlyTriedRanks)
+            let effectiveTriedRanks = state.triedRecommendedRanks.union(newlyTriedRanks)
             let hasUntriedCharts = Self.recommendedRankPool.contains { !effectiveTriedRanks.contains($0) }
             let nextPage = min(basePage + 1, maximumRecommendedBatches)
             let canContinue = (hasUnprobedEligibleTags || hasUntriedCharts)
@@ -647,24 +687,34 @@ final class HomeViewModel: ObservableViewModel {
 
     func selectMode(_ mode: HomeDisplayMode) async {
         guard selectedMode != mode else { return }
+        let previousMode = selectedMode
         activeLoadTask?.cancel()
         activeLoadTask = nil
         activeLoadTaskToken = nil
-        isLoading = false
+        mutateModeState(for: previousMode) { $0.isLoading = false }
         selectedMode = mode
-        await loadComics(reset: true)
+        let targetState = modeState(for: mode)
+        projectModeState(targetState)
+        let needsLoad = !targetState.hasCompletedLoadInCurrentCycle
+            || (targetState.comics.isEmpty && targetState.errorMessage != nil)
+        if needsLoad {
+            await loadComics(reset: true)
+        }
     }
 
     func loadNextPage() async {
-        guard !isLoading, currentPage < totalPages else { return }
-        guard selectedMode == .latest || selectedMode == .recommended else { return }
-        let previousPage = currentPage
-        currentPage += 1
+        let mode = selectedMode
+        let current = modeState(for: mode)
+        guard !current.isLoading, current.currentPage < current.totalPages else { return }
+        guard mode == .latest || mode == .recommended else { return }
+        let previousPage = current.currentPage
+        mutateModeState(for: mode) { $0.currentPage += 1 }
         await loadComics()
         // A batch that failed must not consume the page: otherwise the counter
         // reaches `totalPages` and no later attempt can load it.
-        if errorMessage != nil, currentPage == previousPage + 1 {
-            currentPage = previousPage
+        let updated = modeState(for: mode)
+        if updated.errorMessage != nil, updated.currentPage == previousPage + 1 {
+            mutateModeState(for: mode) { $0.currentPage = previousPage }
         }
     }
 
@@ -673,20 +723,21 @@ final class HomeViewModel: ObservableViewModel {
     }
 
     func shouldLoadFilteredPage(for snapshot: BlockedWordSnapshot) -> Bool {
-        guard !isLoading,
-              errorMessage == nil,
-              hasCompletedLoadInCurrentCycle,
+        let active = modeState(for: selectedMode)
+        guard !active.isLoading,
+              active.errorMessage == nil,
+              active.hasCompletedLoadInCurrentCycle,
               selectedMode == .latest || selectedMode == .recommended,
-              currentPage < totalPages else { return false }
+              active.currentPage < active.totalPages else { return false }
         if visibleComics(for: snapshot).isEmpty {
-            return lastBatchMadeProgress || !comics.isEmpty
+            return active.lastBatchMadeProgress || !active.comics.isEmpty
         }
-        let latestIDs = Set(lastLoadedPageIDs)
-        let latest = comics.filter { latestIDs.contains($0.id) }
+        let latestIDs = Set(active.lastLoadedPageIDs)
+        let latest = active.comics.filter { latestIDs.contains($0.id) }
         if !latest.isEmpty {
             return PicaAgentAdapters.visibleComics(latest, snapshot: snapshot).isEmpty
         }
-        return lastBatchMadeProgress
+        return active.lastBatchMadeProgress
     }
 
     func resultsHiddenAtTerminal(for snapshot: BlockedWordSnapshot) -> Bool {
