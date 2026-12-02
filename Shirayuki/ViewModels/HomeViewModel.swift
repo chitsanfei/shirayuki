@@ -23,6 +23,8 @@ final class HomeViewModel: ObservableViewModel {
     private var inFlightSeedGeneration: UInt64?
     private var observedSessionGeneration: UInt64
     private var loadToken = UUID()
+    private var activeLoadTask: Task<Void, Never>?
+    private var activeLoadTaskToken: UUID?
     private var lastRecommendedTag: String?
     private let maximumRecommendedBatches = 24
     private static let recommendedRankPool: [ComicRankType] = [.daily, .weekly, .monthly]
@@ -117,6 +119,9 @@ final class HomeViewModel: ObservableViewModel {
     nonisolated deinit {}
 
     private func resetForSessionChange() {
+        activeLoadTask?.cancel()
+        activeLoadTask = nil
+        activeLoadTaskToken = nil
         loadToken = UUID()
         isLoading = false
         errorMessage = nil
@@ -178,11 +183,48 @@ final class HomeViewModel: ObservableViewModel {
 
     func loadComics(reset: Bool = false) async {
         hasStartedAnyLoad = true
+        activeLoadTask?.cancel()
+        activeLoadTask = nil
+        activeLoadTaskToken = nil
+
         let token = UUID()
         loadToken = token
         let capturedSession = appState.sessionGeneration
         let mode = selectedMode
 
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.performLoadComics(
+                reset: reset,
+                token: token,
+                capturedSession: capturedSession,
+                mode: mode
+            )
+        }
+        activeLoadTask = task
+        activeLoadTaskToken = token
+
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                guard let self, self.activeLoadTaskToken == token else { return }
+                task.cancel()
+            }
+        }
+
+        if activeLoadTaskToken == token {
+            activeLoadTask = nil
+            activeLoadTaskToken = nil
+        }
+    }
+
+    private func performLoadComics(
+        reset: Bool,
+        token: UUID,
+        capturedSession: UInt64,
+        mode: HomeDisplayMode
+    ) async {
         #if DEBUG
         if ScreenshotMockMode.isEnabled {
             let items = ScreenshotMockFixtures.comics(for: mode)
@@ -224,11 +266,15 @@ final class HomeViewModel: ObservableViewModel {
             if loadToken == token, appState.sessionGeneration == capturedSession {
                 isLoading = false
             }
+            if activeLoadTaskToken == token {
+                activeLoadTask = nil
+                activeLoadTaskToken = nil
+            }
         }
         #if DEBUG
         if HomeUITestFixtures.isEnabled {
             await HomeUITestFixtures.ensureImagesSeeded()
-            guard loadToken == token, appState.sessionGeneration == capturedSession else { return }
+            guard !Task.isCancelled, loadToken == token, appState.sessionGeneration == capturedSession else { return }
             let items = HomeUITestFixtures.comics
             comics = items
             currentPage = 1
@@ -278,7 +324,7 @@ final class HomeViewModel: ObservableViewModel {
                 resolvedPages = result.pages
             }
 
-            guard loadToken == token, appState.sessionGeneration == capturedSession else { return }
+            guard !Task.isCancelled, loadToken == token, appState.sessionGeneration == capturedSession else { return }
             var batchProgressed = false
             if let stagedRecommendedBatch {
                 for (key, nextPage) in stagedRecommendedBatch.tagPageUpdates {
@@ -318,8 +364,10 @@ final class HomeViewModel: ObservableViewModel {
             lastLoadedPageIDs = fresh.map(\.id)
             hasCompletedLoadInCurrentCycle = true
             lastBatchMadeProgress = batchProgressed
+        } catch is CancellationError {
+            return
         } catch {
-            guard loadToken == token, appState.sessionGeneration == capturedSession else { return }
+            guard !Task.isCancelled, loadToken == token, appState.sessionGeneration == capturedSession else { return }
             handleError(error)
         }
     }
@@ -344,6 +392,8 @@ final class HomeViewModel: ObservableViewModel {
                 if result.page >= result.pages {
                     break
                 }
+            } catch is CancellationError {
+                throw CancellationError()
             } catch {
                 // Only the first page is mandatory; extra pool pages are best effort.
                 if !didLoadAnyPage {
@@ -597,6 +647,10 @@ final class HomeViewModel: ObservableViewModel {
 
     func selectMode(_ mode: HomeDisplayMode) async {
         guard selectedMode != mode else { return }
+        activeLoadTask?.cancel()
+        activeLoadTask = nil
+        activeLoadTaskToken = nil
+        isLoading = false
         selectedMode = mode
         await loadComics(reset: true)
     }
