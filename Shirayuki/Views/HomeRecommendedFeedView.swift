@@ -35,6 +35,7 @@ struct HomeRecommendedFeedView: View {
     @State private var pageEnteredAt = Date()
     @State private var interactedComicID: String?
     @State private var evaluatedPageIDs: Set<String> = []
+    @State private var coverPreloadTask: Task<Void, Never>?
 
     private var visibleComics: [ComicSummary] {
         viewModel.visibleComics(for: blockedWords.currentSnapshot)
@@ -79,9 +80,11 @@ struct HomeRecommendedFeedView: View {
         .onAppear {
             ensureCurrentComic(ids: visibleComics.map(\.id))
             pageEnteredAt = Date()
+            preloadAdjacentCovers()
         }
         .onChange(of: visibleComics.map(\.id)) { _, ids in
             ensureCurrentComic(ids: ids)
+            preloadAdjacentCovers()
             if viewModel.shouldLoadFilteredPage(for: blockedWords.currentSnapshot) {
                 Task { await viewModel.loadNextPage() }
             }
@@ -90,6 +93,7 @@ struct HomeRecommendedFeedView: View {
             evaluateDeparture(from: oldValue)
             pageEnteredAt = Date()
             interactedComicID = nil
+            preloadAdjacentCovers()
             loadMoreIfNeeded()
         }
         .onChange(of: viewModel.isLoading) { _, isLoading in
@@ -114,6 +118,8 @@ struct HomeRecommendedFeedView: View {
         }
         .onDisappear {
             autoPreview.stop()
+            coverPreloadTask?.cancel()
+            coverPreloadTask = nil
         }
         .onChange(of: appState.userProfile?.user.id) { _, _ in
             favoriteController.syncSessionIfNeeded()
@@ -643,10 +649,45 @@ struct HomeRecommendedFeedView: View {
         }
     }
 
+    private func preloadAdjacentCovers() {
+        let comics = visibleComics
+        guard !comics.isEmpty else {
+            coverPreloadTask?.cancel()
+            coverPreloadTask = nil
+            return
+        }
+        let activeIndex = currentComicID.flatMap { id in
+            comics.firstIndex(where: { $0.id == id })
+        } ?? 0
+        let candidateIndices = [
+            activeIndex + 1,
+            activeIndex + 2,
+            activeIndex + 3,
+            activeIndex - 1
+        ]
+        let urls = candidateIndices.compactMap { index -> String? in
+            guard comics.indices.contains(index) else { return nil }
+            let url = comics[index].thumb.url
+            return url.isEmpty ? nil : url
+        }
+        coverPreloadTask?.cancel()
+        guard !urls.isEmpty else {
+            coverPreloadTask = nil
+            return
+        }
+        let maxDimension = FeedArtworkView.preferredMaximumPixelDimension
+        coverPreloadTask = Task(priority: .utility) {
+            await ImageLoader.shared.preload(
+                urls: urls,
+                maximumPixelDimension: maxDimension
+            )
+        }
+    }
+
     private func loadMoreIfNeeded() {
         guard let currentComicID,
               let index = visibleComics.firstIndex(where: { $0.id == currentComicID }),
-              index >= max(visibleComics.count - 2, 0) else { return }
+              index >= max(visibleComics.count - 6, 0) else { return }
         Task { await viewModel.loadNextPage() }
     }
 
