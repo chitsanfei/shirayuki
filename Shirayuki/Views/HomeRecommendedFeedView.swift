@@ -35,6 +35,7 @@ struct HomeRecommendedFeedView: View {
     @State private var pageEnteredAt = Date()
     @State private var interactedComicID: String?
     @State private var evaluatedPageIDs: Set<String> = []
+    @State private var coverPreloadTask: Task<Void, Never>?
 
     private var visibleComics: [ComicSummary] {
         viewModel.visibleComics(for: blockedWords.currentSnapshot)
@@ -64,13 +65,12 @@ struct HomeRecommendedFeedView: View {
             chromeOverlay
         }
         .background { AppTabBackground() }
-        .animation(.easeInOut(duration: 0.25), value: autoPreview.hasImages)
-        .animation(.easeInOut(duration: 0.25), value: autoPreview.currentIndex)
         #if os(iOS)
         .toolbar(.hidden, for: .navigationBar)
         #endif
         .navigationDestination(item: $commentsComicID) { comicID in
             ComicCommentsView(comicID: comicID)
+                .id(comicID)
         }
         .glassToast(
             message: toastMessage,
@@ -80,9 +80,11 @@ struct HomeRecommendedFeedView: View {
         .onAppear {
             ensureCurrentComic(ids: visibleComics.map(\.id))
             pageEnteredAt = Date()
+            preloadAdjacentCovers()
         }
         .onChange(of: visibleComics.map(\.id)) { _, ids in
             ensureCurrentComic(ids: ids)
+            preloadAdjacentCovers()
             if viewModel.shouldLoadFilteredPage(for: blockedWords.currentSnapshot) {
                 Task { await viewModel.loadNextPage() }
             }
@@ -91,6 +93,7 @@ struct HomeRecommendedFeedView: View {
             evaluateDeparture(from: oldValue)
             pageEnteredAt = Date()
             interactedComicID = nil
+            preloadAdjacentCovers()
             loadMoreIfNeeded()
         }
         .onChange(of: viewModel.isLoading) { _, isLoading in
@@ -115,6 +118,8 @@ struct HomeRecommendedFeedView: View {
         }
         .onDisappear {
             autoPreview.stop()
+            coverPreloadTask?.cancel()
+            coverPreloadTask = nil
         }
         .onChange(of: appState.userProfile?.user.id) { _, _ in
             favoriteController.syncSessionIfNeeded()
@@ -143,13 +148,40 @@ struct HomeRecommendedFeedView: View {
     // MARK: - Pager
 
     private var pager: some View {
-        ScrollView(.vertical, showsIndicators: false) {
+        let comics = visibleComics
+        let activeIndex = currentComicID.flatMap { id in
+            comics.firstIndex(where: { $0.id == id })
+        } ?? 0
+        let readHint = localization.text("feed.read")
+
+        return ScrollView(.vertical, showsIndicators: false) {
             LazyVStack(spacing: 0) {
-                ForEach(visibleComics) { comic in
-                    feedPage(for: comic)
-                        .containerRelativeFrame([.horizontal, .vertical])
-                        .clipped()
-                        .id(comic.id)
+                ForEach(Array(comics.enumerated()), id: \.element.id) { index, comic in
+                    let isWithinRenderWindow = abs(index - activeIndex) <= 2
+                    let isActive = index == activeIndex
+                    ZStack {
+                        RecommendedFeedPageView(
+                            comic: comic,
+                            isWithinRenderWindow: isWithinRenderWindow,
+                            isActive: isActive,
+                            tapHint: readHint,
+                            onOpenReader: openReader
+                        )
+                        .equatable()
+
+                        if isActive {
+                            RecommendedFeedAutoPreviewOverlay(
+                                comicID: comic.id,
+                                autoPreview: autoPreview,
+                                autoPreviewSettings: autoPreviewSettings
+                            )
+                        }
+                    }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("feedPage.\(comic.id)")
+                    .containerRelativeFrame([.horizontal, .vertical])
+                    .clipped()
+                    .id(comic.id)
                 }
             }
             .scrollTargetLayout()
@@ -166,38 +198,8 @@ struct HomeRecommendedFeedView: View {
             onStepMode?(direction)
         }
         .onAppear {
-            ensureCurrentComic(ids: visibleComics.map(\.id))
+            ensureCurrentComic(ids: comics.map(\.id))
         }
-    }
-
-    @ViewBuilder
-    private func feedPage(for comic: ComicSummary) -> some View {
-        ZStack {
-            FeedArtworkView(comic: comic)
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    openReader(comic)
-                }
-                .accessibilityAddTraits(.isButton)
-                .accessibilityLabel(comic.title)
-                .accessibilityHint(localization.text("feed.read"))
-                .accessibilityIdentifier("feedArtwork.\(comic.id)")
-
-            if autoPreviewSettings.isEnabled,
-               activeComic?.id == comic.id,
-               autoPreview.comicID == comic.id,
-               autoPreview.hasImages,
-               autoPreview.images.indices.contains(autoPreview.currentIndex) {
-                FeedAutoPreviewMediaView(
-                    image: autoPreview.images[autoPreview.currentIndex],
-                    imageQuality: autoPreviewSettings.quality
-                )
-                .id("\(comic.id)-\(autoPreview.currentIndex)")
-                .transition(.opacity)
-            }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("feedPage.\(comic.id)")
     }
 
     // MARK: - Chrome
@@ -647,10 +649,45 @@ struct HomeRecommendedFeedView: View {
         }
     }
 
+    private func preloadAdjacentCovers() {
+        let comics = visibleComics
+        guard !comics.isEmpty else {
+            coverPreloadTask?.cancel()
+            coverPreloadTask = nil
+            return
+        }
+        let activeIndex = currentComicID.flatMap { id in
+            comics.firstIndex(where: { $0.id == id })
+        } ?? 0
+        let candidateIndices = [
+            activeIndex + 1,
+            activeIndex + 2,
+            activeIndex + 3,
+            activeIndex - 1
+        ]
+        let urls = candidateIndices.compactMap { index -> String? in
+            guard comics.indices.contains(index) else { return nil }
+            let url = comics[index].thumb.url
+            return url.isEmpty ? nil : url
+        }
+        coverPreloadTask?.cancel()
+        guard !urls.isEmpty else {
+            coverPreloadTask = nil
+            return
+        }
+        let maxDimension = FeedArtworkView.preferredMaximumPixelDimension
+        coverPreloadTask = Task(priority: .utility) {
+            await ImageLoader.shared.preload(
+                urls: urls,
+                maximumPixelDimension: maxDimension
+            )
+        }
+    }
+
     private func loadMoreIfNeeded() {
         guard let currentComicID,
               let index = visibleComics.firstIndex(where: { $0.id == currentComicID }),
-              index >= max(visibleComics.count - 2, 0) else { return }
+              index >= max(visibleComics.count - 6, 0) else { return }
         Task { await viewModel.loadNextPage() }
     }
 
@@ -858,9 +895,74 @@ final class FeedFavoriteController: ObservableObject {
 
 // MARK: - Artwork
 
+private struct RecommendedFeedPageView: View, Equatable {
+    let comic: ComicSummary
+    let isWithinRenderWindow: Bool
+    let isActive: Bool
+    let tapHint: String
+    let onOpenReader: (ComicSummary) -> Void
+
+    static func == (lhs: RecommendedFeedPageView, rhs: RecommendedFeedPageView) -> Bool {
+        lhs.comic.id == rhs.comic.id
+            && lhs.comic.thumb.url == rhs.comic.thumb.url
+            && lhs.comic.title == rhs.comic.title
+            && lhs.isWithinRenderWindow == rhs.isWithinRenderWindow
+            && lhs.isActive == rhs.isActive
+            && lhs.tapHint == rhs.tapHint
+    }
+
+    var body: some View {
+        if isWithinRenderWindow {
+            FeedArtworkView(comic: comic)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    onOpenReader(comic)
+                }
+                .accessibilityAddTraits(.isButton)
+                .accessibilityLabel(comic.title)
+                .accessibilityHint(tapHint)
+                .accessibilityIdentifier("feedArtwork.\(comic.id)")
+        } else {
+            Color.black
+        }
+    }
+}
+
+private struct RecommendedFeedAutoPreviewOverlay: View {
+    let comicID: String
+    @ObservedObject var autoPreview: FeedAutoPreviewController
+    @ObservedObject var autoPreviewSettings: FeedAutoPreviewStore
+
+    var body: some View {
+        Group {
+            if autoPreviewSettings.isEnabled,
+               autoPreview.comicID == comicID,
+               autoPreview.hasImages,
+               autoPreview.images.indices.contains(autoPreview.currentIndex) {
+                FeedAutoPreviewMediaView(
+                    image: autoPreview.images[autoPreview.currentIndex],
+                    imageQuality: autoPreviewSettings.quality
+                )
+                .id("\(comicID)-\(autoPreview.currentIndex)")
+                .transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: 0.25), value: autoPreview.hasImages)
+        .animation(.easeInOut(duration: 0.25), value: autoPreview.currentIndex)
+    }
+}
+
 /// Full-bleed cover with cinematic gradients. The cover always fills its page
 /// uniformly so iPhone, iPad, Mac, and visionOS windows show zero distortion or letterboxing.
 struct FeedArtworkView: View {
+    static var preferredMaximumPixelDimension: Int {
+        #if os(iOS)
+        1_536
+        #else
+        2_048
+        #endif
+    }
+
     let comic: ComicSummary
 
     var body: some View {
@@ -871,7 +973,7 @@ struct FeedArtworkView: View {
                 ComicCoverImage(
                     url: comic.thumb.url,
                     contentMode: .fill,
-                    maximumPixelDimension: 2_048
+                    maximumPixelDimension: Self.preferredMaximumPixelDimension
                 )
             }
 

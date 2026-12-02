@@ -70,18 +70,73 @@ final class CommentsViewModelTests: XCTestCase {
         XCTAssertTrue(page.docs[1].isHidden)
     }
 
-    func testLoadReplacesPageInsteadOfAppendingAndDeduplicatesIDs() async {
-        let repository = TestPageRepository { page in
+    func testScrollingPartwayDoesNotTriggerPageTwoAndReachingBottomAppendsPageTwo() async {
+        let repository = RecordingPageRepository { page in
+            switch page {
+            case 1:
+                return PicaCommentsPage(
+                    docs: (1...20).map { TestCommentFactory.make(id: "c\($0)") },
+                    page: 1,
+                    pages: 3,
+                    total: 50
+                )
+            case 2:
+                return PicaCommentsPage(
+                    docs: (21...40).map { TestCommentFactory.make(id: "c\($0)") },
+                    page: 2,
+                    pages: 3,
+                    total: 50
+                )
+            default:
+                return PicaCommentsPage(docs: [], page: page, pages: 3, total: 50)
+            }
+        }
+        let viewModel = CommentsViewModel(comicID: "comic", repository: repository)
+
+        await viewModel.loadInitial()
+        XCTAssertEqual(viewModel.comments.count, 20)
+        XCTAssertEqual(viewModel.page, 1)
+        XCTAssertTrue(viewModel.hasMorePages)
+
+        for midID in ["c1", "c10", "c19"] {
+            XCTAssertFalse(viewModel.shouldLoadNextPage(whenAppearing: midID))
+            await viewModel.loadNextPageIfNeeded(for: midID)
+        }
+        let pagesBeforeBottom = await repository.requestedPages
+        XCTAssertEqual(pagesBeforeBottom, [1])
+        XCTAssertEqual(viewModel.page, 1)
+        XCTAssertEqual(viewModel.comments.count, 20)
+
+        XCTAssertTrue(viewModel.shouldLoadNextPage(whenAppearing: "c20"))
+        await viewModel.loadNextPageIfNeeded(for: "c20")
+
+        let pagesAfterBottom = await repository.requestedPages
+        XCTAssertEqual(pagesAfterBottom, [1, 2])
+        XCTAssertEqual(viewModel.page, 2)
+        XCTAssertTrue(viewModel.hasMorePages)
+        XCTAssertEqual(viewModel.comments.map(\.id), (1...40).map { "c\($0)" })
+    }
+
+    func testLoadNextPageDeduplicatesWithinAndAcrossPages() async {
+        let repository = RecordingPageRepository { page in
             if page == 1 {
                 return PicaCommentsPage(
-                    docs: [TestCommentFactory.make(id: "one"), TestCommentFactory.make(id: "one")],
+                    docs: [
+                        TestCommentFactory.make(id: "c1"),
+                        TestCommentFactory.make(id: "c1"),
+                        TestCommentFactory.make(id: "c2")
+                    ],
                     page: 1,
                     pages: 2,
                     total: 3
                 )
             }
             return PicaCommentsPage(
-                docs: [TestCommentFactory.make(id: "two")],
+                docs: [
+                    TestCommentFactory.make(id: "c2"),
+                    TestCommentFactory.make(id: "c3"),
+                    TestCommentFactory.make(id: "c3")
+                ],
                 page: 2,
                 pages: 2,
                 total: 3
@@ -89,64 +144,188 @@ final class CommentsViewModelTests: XCTestCase {
         }
         let viewModel = CommentsViewModel(comicID: "comic", repository: repository)
 
-        await viewModel.load(page: 1)
-        XCTAssertEqual(viewModel.comments.map(\.id), ["one"])
-        await viewModel.load(page: 2)
-        XCTAssertEqual(viewModel.comments.map(\.id), ["two"])
+        await viewModel.loadInitial()
+        XCTAssertEqual(viewModel.comments.map(\.id), ["c1", "c2"])
+        await viewModel.loadNextPage()
+        XCTAssertEqual(viewModel.comments.map(\.id), ["c1", "c2", "c3"])
         XCTAssertEqual(viewModel.page, 2)
-        XCTAssertEqual(viewModel.total, 3)
+        XCTAssertFalse(viewModel.hasMorePages)
     }
 
-    func testFailedLoadPreservesPageAndRetryCanSucceed() async {
-        let fetcher = RetryFetcher()
-        let viewModel = CommentsViewModel(comicID: "comic", repository: fetcher)
+    func testDuplicateOnlyOverlapPageAdvancesToFreshPage() async {
+        let repository = RecordingPageRepository { page in
+            switch page {
+            case 1:
+                return PicaCommentsPage(
+                    docs: [TestCommentFactory.make(id: "c1"), TestCommentFactory.make(id: "c2")],
+                    page: 1,
+                    pages: 3,
+                    total: 3
+                )
+            case 2:
+                return PicaCommentsPage(
+                    docs: [TestCommentFactory.make(id: "c1"), TestCommentFactory.make(id: "c2")],
+                    page: 2,
+                    pages: 3,
+                    total: 3
+                )
+            default:
+                return PicaCommentsPage(
+                    docs: [TestCommentFactory.make(id: "c3")],
+                    page: 3,
+                    pages: 3,
+                    total: 3
+                )
+            }
+        }
+        let viewModel = CommentsViewModel(comicID: "comic", repository: repository)
 
-        await viewModel.load(page: 1)
-        XCTAssertEqual(viewModel.comments.map(\.id), ["retry"])
-        await viewModel.load(page: 2)
-        XCTAssertEqual(viewModel.page, 1)
-        XCTAssertEqual(viewModel.comments.map(\.id), ["retry"])
-        XCTAssertNotNil(viewModel.errorMessage)
+        await viewModel.loadInitial()
+        await viewModel.loadNextPage()
 
-        await viewModel.load(page: 2)
-        XCTAssertEqual(viewModel.page, 2)
-        XCTAssertEqual(viewModel.comments.map(\.id), ["success"])
-        XCTAssertNil(viewModel.errorMessage)
+        let requested = await repository.requestedPages
+        XCTAssertEqual(requested, [1, 2, 3])
+        XCTAssertEqual(viewModel.comments.map(\.id), ["c1", "c2", "c3"])
+        XCTAssertEqual(viewModel.page, 3)
+        XCTAssertFalse(viewModel.hasMorePages)
     }
 
-    func testCancellationDoesNotCommit() async {
+    func testConcurrentLoadNextPageOnlyRequestsPageTwoOnce() async {
         let fetcher = BlockingFetcher()
         let viewModel = CommentsViewModel(comicID: "comic", repository: fetcher)
 
-        await viewModel.load(page: 1)
+        await viewModel.loadInitial()
+        let first = Task { await viewModel.loadNextPage() }
+        await fetcher.waitUntilBlocked()
+        await viewModel.loadNextPage()
+        await fetcher.resume(with: PicaCommentsPage(
+            docs: [TestCommentFactory.make(id: "page2")],
+            page: 2,
+            pages: 3,
+            total: 3
+        ))
+        await first.value
+
+        let requested = await fetcher.requestedPages
+        XCTAssertEqual(requested, [1, 2])
+        XCTAssertEqual(viewModel.comments.map(\.id), ["initial", "page2"])
+        XCTAssertEqual(viewModel.page, 2)
+    }
+
+    func testFailedLoadNextPagePreservesItemsBlocksAutoRetryAndManualRetrySucceeds() async {
+        let fetcher = RetryFetcher()
+        let viewModel = CommentsViewModel(comicID: "comic", repository: fetcher)
+
+        await viewModel.loadInitial()
+        XCTAssertEqual(viewModel.comments.map(\.id), ["c1", "c2"])
+
+        await viewModel.loadNextPage()
+        XCTAssertEqual(viewModel.page, 1)
+        XCTAssertEqual(viewModel.comments.map(\.id), ["c1", "c2"])
+        XCTAssertNotNil(viewModel.loadMoreErrorMessage)
+        XCTAssertTrue(viewModel.hasMorePages)
+        XCTAssertFalse(viewModel.shouldLoadNextPage(whenAppearing: "c2"))
+
+        await viewModel.loadNextPage()
+        XCTAssertEqual(viewModel.page, 2)
+        XCTAssertEqual(viewModel.comments.map(\.id), ["c1", "c2", "c3"])
+        XCTAssertFalse(viewModel.hasMorePages)
+        XCTAssertNil(viewModel.loadMoreErrorMessage)
+    }
+
+    func testLoadInitialRefreshSupersedesInFlightLoadNextPage() async {
+        let repository = BlockingFetcher()
+        let viewModel = CommentsViewModel(comicID: "comic", repository: repository)
+
+        await viewModel.loadInitial()
+        let staleNext = Task { await viewModel.loadNextPage() }
+        await repository.waitUntilBlocked()
+
+        await repository.setPageOneDocs([TestCommentFactory.make(id: "fresh")])
+        await viewModel.loadInitial()
+        XCTAssertEqual(viewModel.page, 1)
+        XCTAssertEqual(viewModel.comments.map(\.id), ["fresh"])
+        XCTAssertFalse(viewModel.isLoading)
+        XCTAssertFalse(viewModel.isLoadingMore)
+
+        await repository.resume(with: PicaCommentsPage(
+            docs: [TestCommentFactory.make(id: "stale-page2")],
+            page: 2,
+            pages: 3,
+            total: 3
+        ))
+        await staleNext.value
+
+        XCTAssertEqual(viewModel.page, 1)
+        XCTAssertEqual(viewModel.comments.map(\.id), ["fresh"])
+    }
+
+    func testCancellationDuringLoadNextPageDoesNotCommitOrStickLoading() async {
+        let fetcher = BlockingFetcher()
+        let viewModel = CommentsViewModel(comicID: "comic", repository: fetcher)
+
+        await viewModel.loadInitial()
         let task = Task { @MainActor in
-            await viewModel.load(page: 2)
+            await viewModel.loadNextPage()
         }
         await fetcher.waitUntilBlocked()
         task.cancel()
-        await fetcher.resume()
+        await fetcher.resume(with: PicaCommentsPage(
+            docs: [TestCommentFactory.make(id: "cancelled")],
+            page: 2,
+            pages: 3,
+            total: 3
+        ))
         await task.value
 
         XCTAssertEqual(viewModel.page, 1)
         XCTAssertEqual(viewModel.comments.map(\.id), ["initial"])
-        let requestCount = await fetcher.requestCount
-        XCTAssertEqual(requestCount, 2)
-        XCTAssertFalse(viewModel.isLoading)
+        XCTAssertFalse(viewModel.isLoadingMore)
+        XCTAssertNil(viewModel.loadMoreErrorMessage)
+        let requested = await fetcher.requestedPages
+        XCTAssertEqual(requested, [1, 2])
     }
 
-    func testNewerPageIsNotDroppedOrOverwrittenByOlderRequest() async {
-        let repository = BlockingFetcher()
+    func testStaleServerPageNumberAndEmptyPageDoNotLoop() async {
+        let repository = RecordingPageRepository { page in
+            switch page {
+            case 1:
+                return PicaCommentsPage(
+                    docs: [TestCommentFactory.make(id: "c1")],
+                    page: 1,
+                    pages: 4,
+                    total: 4
+                )
+            case 2:
+                return PicaCommentsPage(
+                    docs: [TestCommentFactory.make(id: "c2")],
+                    page: 1,
+                    pages: 4,
+                    total: 4
+                )
+            default:
+                return PicaCommentsPage(
+                    docs: [],
+                    page: page,
+                    pages: 4,
+                    total: 4
+                )
+            }
+        }
         let viewModel = CommentsViewModel(comicID: "comic", repository: repository)
-        await viewModel.load(page: 1)
-        let older = Task { await viewModel.load(page: 2) }
-        await repository.waitUntilBlocked()
-        await viewModel.load(page: 3)
+
+        await viewModel.loadInitial()
+        await viewModel.loadNextPage()
+        XCTAssertEqual(viewModel.page, 2)
+        XCTAssertTrue(viewModel.hasMorePages)
+        XCTAssertEqual(viewModel.comments.map(\.id), ["c1", "c2"])
+
+        await viewModel.loadNextPage()
+        let requested = await repository.requestedPages
+        XCTAssertEqual(requested, [1, 2, 3])
         XCTAssertEqual(viewModel.page, 3)
-        XCTAssertFalse(viewModel.isLoading)
-        await repository.resume()
-        await older.value
-        XCTAssertEqual(viewModel.page, 3)
-        XCTAssertEqual(viewModel.comments.map(\.id), ["newest"])
+        XCTAssertFalse(viewModel.hasMorePages)
+        XCTAssertEqual(viewModel.comments.map(\.id), ["c1", "c2"])
     }
 
     func testSubmitValidatesInputAndRetainsSubmissionError() async {
@@ -236,15 +415,17 @@ private actor SubmissionRepository: CommentRepository {
     }
 }
 
-private actor TestPageRepository: CommentRepository {
+private actor RecordingPageRepository: CommentRepository {
     private let pageProvider: @Sendable (Int) -> PicaCommentsPage
+    private(set) var requestedPages: [Int] = []
 
     init(_ pageProvider: @escaping @Sendable (Int) -> PicaCommentsPage) {
         self.pageProvider = pageProvider
     }
 
     func comments(comicID: String, parentID: String?, page: Int) async throws -> PicaCommentsPage {
-        pageProvider(page)
+        requestedPages.append(page)
+        return pageProvider(page)
     }
 
     func perform(comicID: String, mutation: CommentMutation) async throws {}
@@ -258,20 +439,14 @@ private actor RetryFetcher {
         if page == 2, calls == 2 {
             throw APIError.invalidResponse
         }
+        let docs: [PicaComment] = page == 1
+            ? [TestCommentFactory.make(id: "c1"), TestCommentFactory.make(id: "c2")]
+            : [TestCommentFactory.make(id: "c3")]
         return PicaCommentsPage(
-            docs: [PicaComment(
-                id: page == 1 ? "retry" : "success",
-                content: "",
-                user: nil,
-                createdAt: "",
-                likesCount: 0,
-                repliesCount: 0,
-                isTop: false,
-                isHidden: false
-            )],
+            docs: docs,
             page: page,
             pages: 2,
-            total: 2
+            total: 3
         )
     }
 }
@@ -286,9 +461,14 @@ extension RetryFetcher: CommentRepository {
 
 private actor BlockingFetcher {
     private var continuation: CheckedContinuation<PicaCommentsPage, Never>?
-    private(set) var requestCount = 0
+    private(set) var requestedPages: [Int] = []
     private var blockedWaiter: CheckedContinuation<Void, Never>?
     private var isBlocked = false
+    private var pageOneDocs: [PicaComment] = [TestCommentFactory.make(id: "initial")]
+
+    func setPageOneDocs(_ docs: [PicaComment]) {
+        pageOneDocs = docs
+    }
 
     func waitUntilBlocked() async {
         guard !isBlocked else { return }
@@ -296,27 +476,13 @@ private actor BlockingFetcher {
     }
 
     func fetch(page: Int) async throws -> PicaCommentsPage {
-        requestCount += 1
+        requestedPages.append(page)
         if page == 1 {
             return PicaCommentsPage(
-                docs: [PicaComment(
-                    id: "initial",
-                    content: "",
-                    user: nil,
-                    createdAt: "",
-                    likesCount: 0,
-                    repliesCount: 0,
-                    isTop: false,
-                    isHidden: false
-                )],
+                docs: pageOneDocs,
                 page: 1,
                 pages: 3,
                 total: 3
-            )
-        }
-        if page == 3 {
-            return PicaCommentsPage(
-                docs: [TestCommentFactory.make(id: "newest")], page: 3, pages: 3, total: 3
             )
         }
         isBlocked = true
@@ -325,19 +491,9 @@ private actor BlockingFetcher {
         return await withCheckedContinuation { continuation = $0 }
     }
 
-    func resume() {
-        continuation?.resume(returning: PicaCommentsPage(docs: [
-            PicaComment(
-                id: "cancelled",
-                content: "",
-                user: nil,
-                createdAt: "",
-                likesCount: 0,
-                repliesCount: 0,
-                isTop: false,
-                isHidden: false
-            )
-        ], page: 2, pages: 3, total: 3))
+    func resume(with page: PicaCommentsPage) {
+        isBlocked = false
+        continuation?.resume(returning: page)
         continuation = nil
     }
 }

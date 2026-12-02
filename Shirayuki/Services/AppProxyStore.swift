@@ -200,6 +200,7 @@ final class AppProxyStore: ObservableObject {
         selectedRuleID = allRules.contains(where: { $0.id == storedSelection })
             ? storedSelection!
             : AppProxyRule.official.id
+        ImageLoader.shared.updateProxyRule(selectedRule)
 
         Task {
             await APIClient.shared.setBaseURL(selectedRule.urlString)
@@ -211,6 +212,7 @@ final class AppProxyStore: ObservableObject {
         guard let storedRule = rules.first(where: { $0.id == rule.id }) else { return }
         selectedRuleID = storedRule.id
         UserDefaults.standard.set(storedRule.id, forKey: Self.selectedRuleKey)
+        ImageLoader.shared.updateProxyRule(storedRule)
         Task {
             await APIClient.shared.setBaseURL(storedRule.urlString)
         }

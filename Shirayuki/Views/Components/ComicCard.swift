@@ -48,7 +48,11 @@ private struct ComicGridCard: View {
             Color.clear
                 .aspectRatio(ComicGridLayout.coverAspectRatio, contentMode: .fit)
                 .overlay {
-                    ComicCoverImage(url: comic.thumb.url, contentMode: .fill)
+                    ComicCoverImage(
+                        url: comic.thumb.url,
+                        contentMode: .fill,
+                        maximumPixelDimension: 720
+                    )
                 }
                 .clipShape(RoundedRectangle(cornerRadius: ComicGridLayout.coverCornerRadius, style: .continuous))
                 .overlay(alignment: .topTrailing) {

@@ -107,6 +107,7 @@ struct ShirayukiApp: App {
     var body: some Scene {
         WindowGroup {
             rootView
+                .privacyScreenOverlay()
                 .environmentObject(appState)
                 .environmentObject(localization)
                 .environmentObject(navigation)
