@@ -3,6 +3,34 @@ import CryptoKit
 import CoreGraphics
 import ImageIO
 import os
+#if canImport(UIKit)
+import UIKit
+#endif
+
+nonisolated private final class EncodedImageMemoryCache: @unchecked Sendable {
+    private let cache = NSCache<NSString, NSData>()
+
+    init(totalCostLimit: Int) {
+        cache.totalCostLimit = totalCostLimit
+    }
+
+    func data(forKey key: String) -> Data? {
+        cache.object(forKey: key as NSString) as Data?
+    }
+
+    func insert(_ data: Data, forKey key: String) {
+        guard data.count <= cache.totalCostLimit else { return }
+        cache.setObject(data as NSData, forKey: key as NSString, cost: data.count)
+    }
+
+    func remove(forKey key: String) {
+        cache.removeObject(forKey: key as NSString)
+    }
+
+    func removeAll() {
+        cache.removeAllObjects()
+    }
+}
 
 nonisolated private final class CachedDecodedImage: NSObject {
     let image: CGImage
@@ -105,18 +133,21 @@ private actor DecodeLimiter {
 actor ImageLoader {
     static let shared = ImageLoader()
     
-    private var memoryCache: [String: Data] = [:]
-    private var ongoingTasks: [String: Task<Data, Error>] = [:]
-    private let maxCacheSize = 100 * 1024 * 1024 // 100MB
-    private var currentCacheSize = 0
-    private var cacheOrder: [String] = []
+    private let encodedCache = EncodedImageMemoryCache(totalCostLimit: 40 * 1024 * 1024)
+    private var ongoingTasks: [String: (id: UUID, task: Task<Data, Error>)] = [:]
     private let decodedCache = DecodedImageMemoryCache(totalCostLimit: 120 * 1024 * 1024)
     private let proxyRuleLock = OSAllocatedUnfairLock<AppProxyRule>(initialState: .official)
+    private let diskURLCacheLock = OSAllocatedUnfairLock<[String: URL]>(initialState: [:])
     private let decodeLimiter = DecodeLimiter(limit: 3)
     private var ongoingDecodeTasks: [String: Task<CGImage?, Never>] = [:]
     private var decodedCacheGeneration: UInt64 = 0
     private let session: URLSession
     private let diskCacheDirectory: URL
+    private let diskQueue = DispatchQueue(
+        label: "com.shirayuki.imageloader.disk",
+        qos: .utility,
+        attributes: .concurrent
+    )
     
     private init() {
         let configuration = URLSessionConfiguration.default
@@ -129,6 +160,37 @@ actor ImageLoader {
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
         diskCacheDirectory = cachesDirectory.appendingPathComponent("ShirayukiImageCache", isDirectory: true)
         try? FileManager.default.createDirectory(at: diskCacheDirectory, withIntermediateDirectories: true)
+        #if canImport(UIKit)
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.handleMemoryWarning()
+        }
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.handleDidEnterBackground()
+        }
+        #endif
+    }
+
+    nonisolated private func handleMemoryWarning() {
+        encodedCache.removeAll()
+        decodedCache.removeAll()
+        Task { await bumpDecodedGeneration() }
+    }
+
+    nonisolated private func handleDidEnterBackground() {
+        decodedCache.removeAll()
+        Task { await bumpDecodedGeneration() }
+    }
+
+    private func bumpDecodedGeneration() {
+        decodedCacheGeneration &+= 1
     }
     
     /// Loads an image at the persisted quality setting.
@@ -182,11 +244,11 @@ actor ImageLoader {
     func loadImage(from urlString: String, quality: AppImageQuality) async throws -> Data? {
         #if DEBUG
         if ScreenshotMockMode.isEnabled {
-            if let cached = memoryCache[urlString] {
+            if let cached = encodedCache.data(forKey: urlString) {
                 return cached
             }
             if let data = ScreenshotMockFixtures.imageData(for: urlString) {
-                setCache(key: urlString, data: data)
+                encodedCache.insert(data, forKey: urlString)
                 return data
             }
             throw URLError(.cannotLoadFromNetwork)
@@ -196,21 +258,23 @@ actor ImageLoader {
         guard let url = URL(string: resolvedURLString) else { return nil }
         let cacheKey = "\(quality.rawValue)|\(resolvedURLString)"
         
-        if let cached = memoryCache[cacheKey] {
-            touchCache(for: cacheKey)
+        if let cached = encodedCache.data(forKey: cacheKey) {
             return cached
         }
 
-        if let diskData = try? Data(contentsOf: diskURL(for: cacheKey)) {
-            setCache(key: cacheKey, data: diskData)
+        if let diskData = await readDiskData(for: cacheKey) {
+            encodedCache.insert(diskData, forKey: cacheKey)
             return diskData
         }
         
+        let taskID: UUID
         let task: Task<Data, Error>
-        if let existingTask = ongoingTasks[cacheKey] {
-            task = existingTask
+        if let existing = ongoingTasks[cacheKey] {
+            taskID = existing.id
+            task = existing.task
         } else {
-            task = Task(priority: .utility) { [session] in
+            let newID = UUID()
+            let newTask = Task(priority: .utility) { [session] in
                 var request = URLRequest(url: url)
                 request.timeoutInterval = 20
                 request.setValue("image/webp,image/apng,image/*,*/*;q=0.8", forHTTPHeaderField: "Accept")
@@ -225,21 +289,25 @@ actor ImageLoader {
                 
                 return data
             }
-            ongoingTasks[cacheKey] = task
+            ongoingTasks[cacheKey] = (id: newID, task: newTask)
+            taskID = newID
+            task = newTask
         }
         
         do {
             let data = try await task.value
-            ongoingTasks.removeValue(forKey: cacheKey)
-            if memoryCache[cacheKey] == nil {
-                setCache(key: cacheKey, data: data)
-                try? data.write(to: diskURL(for: cacheKey), options: .atomic)
-            } else {
-                touchCache(for: cacheKey)
+            if ongoingTasks[cacheKey]?.id == taskID {
+                ongoingTasks.removeValue(forKey: cacheKey)
+            }
+            if encodedCache.data(forKey: cacheKey) == nil {
+                encodedCache.insert(data, forKey: cacheKey)
+                writeDiskData(data, for: cacheKey)
             }
             return data
         } catch {
-            ongoingTasks.removeValue(forKey: cacheKey)
+            if ongoingTasks[cacheKey]?.id == taskID {
+                ongoingTasks.removeValue(forKey: cacheKey)
+            }
             throw error
         }
     }
@@ -338,24 +406,6 @@ actor ImageLoader {
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
     
-    private func setCache(key: String, data: Data) {
-        while currentCacheSize + data.count > maxCacheSize && !cacheOrder.isEmpty {
-            let oldest = cacheOrder.removeFirst()
-            if let removedData = memoryCache.removeValue(forKey: oldest) {
-                currentCacheSize -= removedData.count
-            }
-        }
-        memoryCache[key] = data
-        cacheOrder.append(key)
-        currentCacheSize += data.count
-    }
-    
-    private func touchCache(for key: String) {
-        guard let index = cacheOrder.firstIndex(of: key) else { return }
-        cacheOrder.remove(at: index)
-        cacheOrder.append(key)
-    }
-    
     /// Preloads and decodes nearby images with structured, cancellable tasks.
     func preload(urls: [String], maximumPixelDimension: Int) async {
         let quality = AppImageQuality.stored
@@ -375,40 +425,49 @@ actor ImageLoader {
     
     /// Removes all in-memory and on-disk image cache entries.
     func clear() {
-        memoryCache.removeAll()
-        cacheOrder.removeAll()
-        currentCacheSize = 0
+        encodedCache.removeAll()
         decodedCache.removeAll()
         decodedCacheGeneration &+= 1
         ongoingDecodeTasks.values.forEach { $0.cancel() }
         ongoingDecodeTasks.removeAll()
-        try? FileManager.default.removeItem(at: diskCacheDirectory)
-        try? FileManager.default.createDirectory(at: diskCacheDirectory, withIntermediateDirectories: true)
+        diskURLCacheLock.withLock { $0.removeAll() }
+        let directory = diskCacheDirectory
+        diskQueue.async(flags: .barrier) {
+            try? FileManager.default.removeItem(at: directory)
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
     }
 
     /// Returns the total number of bytes currently stored on disk.
-    func cacheSize() -> Int {
-        guard let files = try? FileManager.default.contentsOfDirectory(
-            at: diskCacheDirectory,
-            includingPropertiesForKeys: [.fileSizeKey],
-            options: [.skipsHiddenFiles]
-        ) else {
-            return 0
-        }
-        return files.reduce(0) { total, url in
-            total + ((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+    func cacheSize() async -> Int {
+        let directory = diskCacheDirectory
+        return await withCheckedContinuation { continuation in
+            diskQueue.async {
+                guard let files = try? FileManager.default.contentsOfDirectory(
+                    at: directory,
+                    includingPropertiesForKeys: [.fileSizeKey],
+                    options: [.skipsHiddenFiles]
+                ) else {
+                    continuation.resume(returning: 0)
+                    return
+                }
+                let total = files.reduce(0) { sum, url in
+                    sum + ((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+                }
+                continuation.resume(returning: total)
+            }
         }
     }
 
     /// Evicts one quality-specific image from encoded, decoded, and disk caches.
     func removeCachedImage(from urlString: String, quality: AppImageQuality) {
         let cacheKey = canonicalSourceKey(for: urlString, quality: quality)
-        if let data = memoryCache.removeValue(forKey: cacheKey) {
-            currentCacheSize -= data.count
-        }
-        cacheOrder.removeAll { $0 == cacheKey }
+        encodedCache.remove(forKey: cacheKey)
         decodedCache.removeImages(forSourceKey: cacheKey)
-        try? FileManager.default.removeItem(at: diskURL(for: cacheKey))
+        let fileURL = diskURL(for: cacheKey)
+        diskQueue.async(flags: .barrier) {
+            try? FileManager.default.removeItem(at: fileURL)
+        }
     }
 
     #if DEBUG
@@ -417,16 +476,42 @@ actor ImageLoader {
         for entry in entries {
             for quality in AppImageQuality.allCases {
                 let cacheKey = "\(quality.rawValue)|\(entry.url)"
-                setCache(key: cacheKey, data: entry.data)
+                encodedCache.insert(entry.data, forKey: cacheKey)
             }
         }
     }
     #endif
 
+    private func readDiskData(for cacheKey: String) async -> Data? {
+        let fileURL = diskURL(for: cacheKey)
+        return await withCheckedContinuation { continuation in
+            diskQueue.async {
+                continuation.resume(returning: try? Data(contentsOf: fileURL))
+            }
+        }
+    }
+
+    private func writeDiskData(_ data: Data, for cacheKey: String) {
+        let fileURL = diskURL(for: cacheKey)
+        diskQueue.async(flags: .barrier) {
+            try? data.write(to: fileURL, options: .atomic)
+        }
+    }
+
     private func diskURL(for cacheKey: String) -> URL {
+        if let cached = diskURLCacheLock.withLock({ $0[cacheKey] }) {
+            return cached
+        }
         let digest = SHA256.hash(data: Data(cacheKey.utf8))
             .map { String(format: "%02x", $0) }
             .joined()
-        return diskCacheDirectory.appendingPathComponent(digest).appendingPathExtension("data")
+        let url = diskCacheDirectory.appendingPathComponent(digest).appendingPathExtension("data")
+        diskURLCacheLock.withLock { map in
+            if map.count > 2_000 {
+                map.removeAll(keepingCapacity: true)
+            }
+            map[cacheKey] = url
+        }
+        return url
     }
 }
