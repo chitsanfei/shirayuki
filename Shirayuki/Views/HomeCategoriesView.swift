@@ -5,7 +5,7 @@ import SwiftUI
 /// pushes the existing masonry browser instead of presenting a sheet.
 struct HomeCategoriesView: View {
     @ObservedObject var homeViewModel: HomeViewModel
-    @StateObject private var viewModel = CategoriesViewModel()
+    @ObservedObject var viewModel: CategoriesViewModel
     @ObservedObject private var localization = AppLocalization.shared
     @Environment(\.glassTabBarReservedHeight) private var tabBarReserved
 

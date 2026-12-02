@@ -685,19 +685,25 @@ final class HomeViewModel: ObservableViewModel {
         preferenceStore.seed(from: favorites.docs)
     }
 
-    func selectMode(_ mode: HomeDisplayMode) async {
-        guard selectedMode != mode else { return }
-        let previousMode = selectedMode
-        activeLoadTask?.cancel()
-        activeLoadTask = nil
-        activeLoadTaskToken = nil
-        mutateModeState(for: previousMode) { $0.isLoading = false }
-        selectedMode = mode
+    @discardableResult
+    func switchModeSynchronously(_ mode: HomeDisplayMode) -> Bool {
+        if selectedMode != mode {
+            let previousMode = selectedMode
+            activeLoadTask?.cancel()
+            activeLoadTask = nil
+            activeLoadTaskToken = nil
+            mutateModeState(for: previousMode) { $0.isLoading = false }
+            selectedMode = mode
+        }
         let targetState = modeState(for: mode)
         projectModeState(targetState)
-        let needsLoad = !targetState.hasCompletedLoadInCurrentCycle
+        return !targetState.hasCompletedLoadInCurrentCycle
             || (targetState.comics.isEmpty && targetState.errorMessage != nil)
-        if needsLoad {
+    }
+
+    func selectMode(_ mode: HomeDisplayMode) async {
+        guard selectedMode != mode else { return }
+        if switchModeSynchronously(mode) {
             await loadComics(reset: true)
         }
     }

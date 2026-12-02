@@ -3,11 +3,17 @@ import SwiftUI
 import UIKit
 #endif
 
+private enum HomeSurface: Hashable {
+    case mode(HomeDisplayMode)
+    case categories
+}
+
 /// Home container: "推荐" uses the immersive vertical feed, every other mode
 /// keeps the original grid design. It also owns shared routing, Agent page
 /// content, and the direct-to-reader launch animation.
 struct HomeView: View {
     @StateObject private var viewModel = HomeViewModel()
+    @StateObject private var categoriesViewModel = CategoriesViewModel()
     @ObservedObject private var appState = AppState.shared
     @ObservedObject private var localization = AppLocalization.shared
     @ObservedObject private var preferences = FeedPreferenceStore.shared
@@ -20,7 +26,7 @@ struct HomeView: View {
     @State private var selectedComicId: String?
     @State private var showsSearch = false
     @State private var showsMemory = false
-    @State private var isCategoriesActive = false
+    @State private var activeSurface: HomeSurface = .mode(.recommended)
     @State private var readerLaunch: ReaderLaunchState?
     @State private var readerSession: FeedReaderSession?
     @State private var readerTask: Task<Void, Never>?
@@ -37,35 +43,37 @@ struct HomeView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if isCategoriesActive {
+                switch activeSurface {
+                case .categories:
                     HomeCategoriesView(
                         homeViewModel: viewModel,
+                        viewModel: categoriesViewModel,
                         onSearch: { showsSearch = true },
                         onShowMemory: { showsMemory = true },
-                        onModeSelected: { _ in isCategoriesActive = false },
+                        onModeSelected: selectHomeMode,
                         onStepMode: stepHomeMode
                     )
-                } else if viewModel.selectedMode == .recommended {
+                case .mode(.recommended):
                     HomeRecommendedFeedView(
                         viewModel: viewModel,
                         onOpenReader: beginReader,
                         onOpenDetail: openDetail,
                         onSearch: { showsSearch = true },
-                        onShowCategories: { isCategoriesActive = true },
+                        onShowCategories: { activeSurface = .categories },
                         onShowMemory: { showsMemory = true },
                         isCategoriesActive: false,
-                        onModeSelected: { _ in isCategoriesActive = false },
+                        onModeSelected: selectHomeMode,
                         onStepMode: stepHomeMode
                     )
-                } else {
+                case .mode:
                     HomeLegacyGridView(
                         viewModel: viewModel,
                         onOpenDetail: openDetail,
                         onSearch: { showsSearch = true },
-                        onShowCategories: { isCategoriesActive = true },
+                        onShowCategories: { activeSurface = .categories },
                         onShowMemory: { showsMemory = true },
                         isCategoriesActive: false,
-                        onModeSelected: { _ in isCategoriesActive = false },
+                        onModeSelected: selectHomeMode,
                         onStepMode: stepHomeMode
                     )
                 }
@@ -148,8 +156,13 @@ struct HomeView: View {
         .onChange(of: visibleComics.map(\.id)) { _, _ in
             publishAgentPageContent()
         }
-        .onChange(of: viewModel.selectedMode) { _, _ in
-            isCategoriesActive = false
+        .onChange(of: viewModel.selectedMode) { _, mode in
+            if activeSurface != .categories {
+                activeSurface = .mode(mode)
+            }
+            publishAgentPageContent()
+        }
+        .onChange(of: activeSurface) { _, _ in
             publishAgentPageContent()
         }
         .onDisappear {
@@ -275,15 +288,26 @@ struct HomeView: View {
 
     // MARK: - Routing & Agent content
 
+    private func selectHomeMode(_ mode: HomeDisplayMode) {
+        if activeSurface == .mode(mode) {
+            Task { await viewModel.refresh() }
+            return
+        }
+        let needsLoad = viewModel.switchModeSynchronously(mode)
+        activeSurface = .mode(mode)
+        if needsLoad {
+            Task { await viewModel.loadComics(reset: true) }
+        }
+    }
+
     private func stepHomeMode(_ direction: Int) {
         let modes = HomeDisplayMode.allCases
-        if isCategoriesActive {
-            isCategoriesActive = false
+        if activeSurface == .categories {
             let target: HomeDisplayMode = direction < 0 ? .recommended : .latest
             #if os(iOS)
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             #endif
-            Task { await viewModel.selectMode(target) }
+            selectHomeMode(target)
             return
         }
         guard let index = modes.firstIndex(of: viewModel.selectedMode) else { return }
@@ -292,7 +316,7 @@ struct HomeView: View {
         #if os(iOS)
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         #endif
-        Task { await viewModel.selectMode(modes[nextIndex]) }
+        selectHomeMode(modes[nextIndex])
     }
 
     private func openDetail(_ comic: ComicSummary) {

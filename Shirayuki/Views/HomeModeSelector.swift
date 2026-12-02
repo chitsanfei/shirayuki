@@ -79,12 +79,13 @@ struct HomeModeSelector: View {
     private func modeChip(_ mode: HomeDisplayMode) -> some View {
         let isSelected = !isCategoriesActive && viewModel.selectedMode == mode
         return Button {
-            if isSelected {
+            if let onModeSelected {
+                onModeSelected(mode)
+            } else if isSelected {
                 Task { await viewModel.refresh() }
             } else {
                 Task { await viewModel.selectMode(mode) }
             }
-            onModeSelected?(mode)
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: mode.systemImage)
