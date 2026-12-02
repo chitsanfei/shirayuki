@@ -45,7 +45,7 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Cache SPM build
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             .build
@@ -86,7 +86,7 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Cache Xcode DerivedData intermediates
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             /tmp/shirayuki-dd/ModuleCache.noindex
