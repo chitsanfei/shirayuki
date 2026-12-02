@@ -1,7 +1,7 @@
 import SwiftUI
 import Combine
 
-/// A single, replaceable page; replies reuse this surface without nesting threads.
+/// Displays accumulating comments or replies with bottom-triggered infinite scroll.
 struct ComicCommentsView: View {
     let comicID: String
     private let parent: PicaComment?
@@ -10,15 +10,13 @@ struct ComicCommentsView: View {
     @ObservedObject private var localization = AppLocalization.shared
     @ObservedObject private var appState = AppState.shared
     @State private var selectedComment: PicaComment?
-    @State private var requestedPage = 1
-    @State private var requestID = UUID()
+    @State private var refreshID = UUID()
+    @State private var loadMoreID: UUID?
+    @State private var scrollToTopTrigger = UUID()
     @State private var submissionID: UUID?
     @State private var draft = ""
     @State private var submissionDraft = ""
-    @State private var scrollMetrics = CommentScrollMetrics.zero
-    @State private var pageSwipe = CommentPageSwipe()
     @State private var pendingRefresh = false
-
 
     init(comicID: String, parent: PicaComment? = nil, allowComment: Bool = true) {
         self.comicID = comicID
@@ -29,9 +27,7 @@ struct ComicCommentsView: View {
 
     var body: some View {
         ScrollViewReader { proxy in
-            GeometryReader { viewport in
-                scrollContent(proxy: proxy, viewport: viewport)
-            }
+            scrollContent(proxy: proxy)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             composer
@@ -44,7 +40,7 @@ struct ComicCommentsView: View {
                 ToolbarItem(placement: .automatic) {
                     Button {
                         guard !viewModel.isLoading else { return }
-                        requestPage(viewModel.page, forceRefresh: true)
+                        requestRefresh()
                     } label: {
                         Image(systemName: "arrow.clockwise")
                     }
@@ -58,9 +54,16 @@ struct ComicCommentsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
         .toolbar(.hidden, for: .tabBar)
-        #endif
-        .task(id: requestID) {
-            await viewModel.load(page: requestedPage)
+#endif
+        .task(id: refreshID) {
+            await viewModel.loadInitial()
+        }
+        .task(id: loadMoreID) {
+            guard let currentID = loadMoreID else { return }
+            await viewModel.loadNextPage()
+            if loadMoreID == currentID {
+                loadMoreID = nil
+            }
         }
         .onReceive(
             NotificationCenter.default.publisher(for: .commentRepositoryDidMutate)
@@ -70,13 +73,13 @@ struct ComicCommentsView: View {
             if viewModel.isLoading {
                 pendingRefresh = true
             } else {
-                requestPage(viewModel.page, forceRefresh: true)
+                requestRefresh()
             }
         }
         .onChange(of: viewModel.isLoading) { _, isLoading in
             guard !isLoading, pendingRefresh, !viewModel.isSending else { return }
             pendingRefresh = false
-            requestPage(viewModel.page, forceRefresh: true)
+            requestRefresh()
         }
         .task(id: submissionID) {
             guard let submissionID else { return }
@@ -84,7 +87,11 @@ struct ComicCommentsView: View {
             guard !Task.isCancelled else { return }
             if succeeded {
                 draft = ""
-                requestPage(1, forceRefresh: true)
+                loadMoreID = nil
+                await viewModel.loadInitial()
+                if !Task.isCancelled {
+                    scrollToTopTrigger = UUID()
+                }
             }
             if self.submissionID == submissionID {
                 self.submissionID = nil
@@ -93,6 +100,7 @@ struct ComicCommentsView: View {
         .sheet(item: $selectedComment) { comment in
             NavigationStack {
                 ComicCommentsView(comicID: comicID, parent: comment, allowComment: allowComment)
+                    .id(comment.id)
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
                             Button(localization.text("common.close")) { selectedComment = nil }
@@ -102,32 +110,18 @@ struct ComicCommentsView: View {
             .frame(minWidth: 320, minHeight: 400)
         }
         .agentPageContext(.detail(comicID: comicID))
-        .onDisappear { pageSwipe.reset() }
-    }
-    @ViewBuilder
-    private func scrollContent(proxy: ScrollViewProxy, viewport: GeometryProxy) -> some View {
-        if parent == nil {
-            baseScrollContent(proxy: proxy, viewport: viewport)
-        } else {
-            baseScrollContent(proxy: proxy, viewport: viewport)
-                .refreshable {
-                    requestedPage = viewModel.page
-                    await viewModel.load(page: requestedPage)
-                }
-        }
     }
 
-    private func baseScrollContent(proxy: ScrollViewProxy, viewport: GeometryProxy) -> some View {
+    private func scrollContent(proxy: ScrollViewProxy) -> some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
-                Color.clear.frame(height: 0).id("commentsTop")
                 if let parent {
                     CommentCard(comment: parent)
                 }
                 if viewModel.isLoading && !viewModel.hasLoaded {
                     ProgressView()
                         .frame(maxWidth: .infinity, minHeight: 120)
-                } else if viewModel.hasLoaded && viewModel.comments.isEmpty {
+                } else if viewModel.hasLoaded && viewModel.comments.isEmpty && viewModel.errorMessage == nil {
                     Text(localization.text(parent == nil ? "comments.empty" : "comments.replies.empty"))
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, minHeight: 120)
@@ -139,15 +133,19 @@ struct ComicCommentsView: View {
                             selectedComment = comment
                         } : nil
                     )
+                    .onAppear {
+                        guard loadMoreID == nil,
+                              viewModel.shouldLoadNextPage(whenAppearing: comment.id) else { return }
+                        loadMoreID = UUID()
+                    }
                 }
-                .id(viewModel.page)
                 if let error = viewModel.errorMessage {
                     VStack(spacing: 12) {
                         Text(verbatim: error)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
                         Button(localization.text("common.reload")) {
-                            requestID = UUID()
+                            requestRefresh()
                         }
                         .buttonStyle(.bordered)
                         .disabled(viewModel.isLoading)
@@ -155,153 +153,65 @@ struct ComicCommentsView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 16)
                 }
-                if viewModel.hasLoaded {
-                    if parent == nil {
-                        pageStatus
-                    } else {
-                        pagination
-                    }
+                if viewModel.hasLoaded && !viewModel.comments.isEmpty {
+                    bottomFooter
                 }
             }
             .padding(16)
-            .background {
-                GeometryReader { content in
-                    Color.clear.preference(
-                        key: CommentScrollMetricsKey.self,
-                        value: CommentScrollMetrics(
-                            minY: content.frame(in: .named("commentsScroll")).minY,
-                            contentHeight: content.size.height,
-                            viewportHeight: viewport.size.height
-                        )
-                    )
+        }
+        .refreshable {
+            loadMoreID = nil
+            await viewModel.loadInitial()
+        }
+        .onChange(of: scrollToTopTrigger) { _, _ in
+            if let firstID = viewModel.comments.first?.id {
+                withAnimation {
+                    proxy.scrollTo(firstID, anchor: .top)
                 }
             }
         }
-        .coordinateSpace(name: "commentsScroll")
-        .onPreferenceChange(CommentScrollMetricsKey.self) {
-            scrollMetrics = $0
-        }
-        .simultaneousGesture(edgeSwipeGesture)
-        .onChange(of: viewModel.page) { _, _ in
-            pageSwipe.reset()
-            proxy.scrollTo("commentsTop", anchor: .top)
-        }
-        .accessibilityScrollAction { edge in
-            guard parent == nil, canNavigate, !viewModel.isLoading else { return }
-            switch edge {
-            case .top:
-                requestPage(viewModel.page - 1)
-            case .bottom:
-                requestPage(viewModel.page + 1)
-            default:
-                break
-            }
-        }
-        .accessibilityHint(swipeStatusText)
         .accessibilityIdentifier(parent == nil ? "comicCommentsScroll" : "commentRepliesScroll")
     }
 
-
-    private var canNavigate: Bool {
-        viewModel.hasLoaded && viewModel.errorMessage == nil && viewModel.pages > 1
-    }
-
-    private var pageStatus: some View {
-        VStack(spacing: 6) {
-            if viewModel.isLoading { ProgressView() }
-            Text(localization.text("comments.page", viewModel.page, viewModel.pages))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Text(localization.text("comments.total", viewModel.total))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Text(swipeStatusText)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("commentsSwipeStatus")
-    }
-
-    private var pagination: some View {
-        VStack(spacing: 12) {
-            if viewModel.isLoading { ProgressView() }
-            HStack {
-                Button {
-                    requestPage(viewModel.page - 1)
-                } label: {
-                    Label(localization.text("comments.previous"), systemImage: "chevron.left")
+    @ViewBuilder
+    private var bottomFooter: some View {
+        if viewModel.isLoadingMore {
+            ProgressView()
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 12)
+        } else if let loadMoreError = viewModel.loadMoreErrorMessage {
+            VStack(spacing: 8) {
+                Text(verbatim: loadMoreError)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                Button(localization.text("common.reload")) {
+                    loadMoreID = UUID()
                 }
-                .accessibilityIdentifier("commentsPreviousPage")
-                .disabled(viewModel.isLoading || viewModel.page <= 1)
-
-                Spacer(minLength: 8)
+                .buttonStyle(.bordered)
+                .disabled(viewModel.isLoading || viewModel.isLoadingMore)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 12)
+        } else {
+            VStack(spacing: 4) {
                 Text(localization.text("comments.page", viewModel.page, viewModel.pages))
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Spacer(minLength: 8)
-
-                Button {
-                    requestPage(viewModel.page + 1)
-                } label: {
-                    Label(localization.text("comments.next"), systemImage: "chevron.right")
-                }
-                .accessibilityIdentifier("commentsNextPage")
-                .disabled(viewModel.isLoading || viewModel.page >= viewModel.pages)
+                Text(localization.text("comments.total", viewModel.total))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
-            .buttonStyle(.bordered)
-            Text(localization.text("comments.total", viewModel.total))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-        .padding(.vertical, 8)
-    }
-
-    private var edgeSwipeGesture: some Gesture {
-        DragGesture(minimumDistance: 8)
-            .onChanged { updateSwipe(translation: $0.translation, finished: false) }
-            .onEnded { updateSwipe(translation: $0.translation, finished: true) }
-    }
-
-    private func updateSwipe(translation: CGSize, finished: Bool) {
-        let enabled = parent == nil && canNavigate && !viewModel.isLoading
-        if finished {
-            if let target = pageSwipe.finish(
-                translation: translation,
-                atTop: scrollMetrics.isAtTop, atBottom: scrollMetrics.isAtBottom,
-                page: viewModel.page, pages: viewModel.pages, enabled: enabled
-            ) {
-                requestPage(target)
-            }
-        } else {
-            pageSwipe.update(
-                translation: translation,
-                atTop: scrollMetrics.isAtTop, atBottom: scrollMetrics.isAtBottom,
-                page: viewModel.page, pages: viewModel.pages, enabled: enabled
-            )
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("commentsPageStatus")
         }
     }
 
-    private var swipeStatusText: String {
-        guard canNavigate else {
-            return localization.text("comments.swipe.first")
-        }
-        if let target = pageSwipe.destination {
-            return localization.text(
-                target < viewModel.page ? "comments.swipe.previousReady" : "comments.swipe.nextReady"
-            )
-        }
-        if viewModel.pages <= 1 {
-            return localization.text("comments.swipe.first")
-        }
-        if viewModel.page <= 1 {
-            return "\(localization.text("comments.swipe.first")) \(localization.text("comments.swipe.next"))"
-        }
-        if viewModel.page >= viewModel.pages {
-            return "\(localization.text("comments.swipe.last")) \(localization.text("comments.swipe.previous"))"
-        }
-        return "\(localization.text("comments.swipe.previous")) \(localization.text("comments.swipe.next"))"
+    private func requestRefresh() {
+        loadMoreID = nil
+        refreshID = UUID()
     }
 
     private var canCompose: Bool {
@@ -370,40 +280,6 @@ struct ComicCommentsView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
         .background(.regularMaterial)
-    }
-
-    private func requestPage(_ page: Int, forceRefresh: Bool = false) {
-        let boundedPage = min(max(page, 1), max(viewModel.pages, 1))
-        guard boundedPage != viewModel.page || !viewModel.hasLoaded else {
-            guard forceRefresh else { return }
-            requestedPage = boundedPage
-            requestID = UUID()
-            return
-        }
-        requestedPage = boundedPage
-        requestID = UUID()
-    }
-}
-
-
-private struct CommentScrollMetrics: Equatable {
-    var minY: CGFloat
-    var contentHeight: CGFloat
-    var viewportHeight: CGFloat
-
-    static let zero = CommentScrollMetrics(minY: 0, contentHeight: 0, viewportHeight: 0)
-
-    var isAtTop: Bool { minY >= -2 }
-    var isAtBottom: Bool {
-        contentHeight <= viewportHeight + 2 || minY + contentHeight <= viewportHeight + 2
-    }
-}
-
-private struct CommentScrollMetricsKey: PreferenceKey {
-    static let defaultValue = CommentScrollMetrics.zero
-
-    static func reduce(value: inout CommentScrollMetrics, nextValue: () -> CommentScrollMetrics) {
-        value = nextValue()
     }
 }
 

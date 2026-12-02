@@ -71,6 +71,7 @@ struct HomeRecommendedFeedView: View {
         #endif
         .navigationDestination(item: $commentsComicID) { comicID in
             ComicCommentsView(comicID: comicID)
+                .id(comicID)
         }
         .glassToast(
             message: toastMessage,

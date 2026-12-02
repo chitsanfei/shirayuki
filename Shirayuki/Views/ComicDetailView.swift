@@ -299,6 +299,7 @@ struct ComicDetailView: View {
     private func commentsEntry(comic: ComicDetail) -> some View {
         NavigationLink {
             ComicCommentsView(comicID: comicId, allowComment: comic.allowComment)
+                .id(comicId)
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: "text.bubble.fill")
