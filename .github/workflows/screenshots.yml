@@ -45,7 +45,7 @@ jobs:
           DERIVED_DATA_PATH="$RUNNER_TEMP/DerivedData" bash Scripts/capture-screenshots.sh
 
       - name: Upload screenshots
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: shirayuki-ios-screenshots
           path: docs/screenshots/*.png
