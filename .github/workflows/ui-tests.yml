@@ -164,7 +164,7 @@ jobs:
           tar -cf /tmp/shirayuki-test-products.tar -C /tmp/shirayuki-dd Build/Products
 
       - name: Upload test products
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: shirayuki-ui-test-products
           path: /tmp/shirayuki-test-products.tar
@@ -285,7 +285,7 @@ jobs:
           echo "destination=platform=iOS Simulator,arch=arm64,id=$device_id" >> "$GITHUB_OUTPUT"
 
       - name: Download test products
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: shirayuki-ui-test-products
           path: /tmp/shirayuki-products-download
@@ -357,7 +357,7 @@ jobs:
 
       - name: Upload UI test results
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Shirayuki-ui-tests-${{ matrix.shard }}-xcresult
           path: ShirayukiUITests-${{ matrix.shard }}.xcresult
